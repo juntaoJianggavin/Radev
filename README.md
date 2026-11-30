@@ -71,7 +71,7 @@ the target organ breaks the verdict.*
 - **Confidence calibration.** Counterfactual-calibrated training (CCT) ablates the bound
   evidence and penalizes overconfidence when the answer should not change.
 - **CT-Verdict benchmark.** 223,286 training questions and 56,825 IID test questions
-  (binary findings, multiple choice, ordinal severity), plus 2,807 OOD questions on external
+  (binary findings, multiple choice, ordinal severity), plus 2,055 OOD questions on external
   volumes (prediction-only).
 
 ## Results
