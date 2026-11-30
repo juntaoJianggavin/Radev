@@ -162,8 +162,8 @@ OOD（the external OOD cohort，613 条审计；源 `out_ood_v3_audit/merged.jso
 | 来源 | the source cohort 腹部 CT，报告衍生 | the external OOD cohort 外部（`the external OOD cohort/imagesTr/ood_*.nii.gz`） |
 | split | train/val/test | **仅 test**（prediction-only，不进拟合/不驱动选模） |
 | study 数 | 25,270 | 421 |
-| 题量 | 280,111 | 2,807（冻结 test，版本敏感） |
-| 答案类型 | noul 187,189 / choice 79,711 / score 13,211 | noul 1,947 / choice 801 / score 59 |
+| 题量 | 280,111 | 2,055（冻结 test） |
+| 答案类型 | noul 187,189 / choice 79,711 / score 13,211 | noul 1,195 / choice 801 / score 59 |
 | finding 病种 | 30 | 24 |
 | organ | 8 | 8 组（含合并组 lymph_spleen_prostate_pancreas、peritoneal；另 adrenal 1 条） |
 | 年龄/性别 | 有 | 常「age not available」 |
@@ -179,5 +179,5 @@ OOD（the external OOD cohort，613 条审计；源 `out_ood_v3_audit/merged.jso
 ---
 
 ### 仍需钉版（勿擅自写死）
-1. OOD 总数：当前冻结 test=2,807；历史 2577/2823 未钉。
+1. OOD 总数：当前冻结 test=2,055；历史 2577/2823 未钉。
 2. caption「24 findings」与 30 finding 病种 / 21 scored 的口径对齐。
