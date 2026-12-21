@@ -7,6 +7,7 @@
     <a href="https://huggingface.co/datasets/Gavinnnnnnnn/CT-Verdict"><img src="https://img.shields.io/static/v1?label=%F0%9F%A4%97%20Hugging%20Face&message=Dataset&color=yellow" alt='HF Dataset'></a>
     <a href="https://huggingface.co/Gavinnnnnnnn/Radev-0.8B"><img src="https://img.shields.io/static/v1?label=%F0%9F%A4%97%20Hugging%20Face&message=Radev-0.8B&color=yellow" alt='HF Radev-0.8B'></a>
     <a href="https://huggingface.co/Gavinnnnnnnn/Radev-2B"><img src="https://img.shields.io/static/v1?label=%F0%9F%A4%97%20Hugging%20Face&message=Radev-2B&color=yellow" alt='HF Radev-2B'></a>
+    <a href="https://huggingface.co/Gavinnnnnnnn/Radev-4B"><img src="https://img.shields.io/static/v1?label=%F0%9F%A4%97%20Hugging%20Face&message=Radev-4B&color=yellow" alt='HF Radev-4B'></a>
     <a href="https://juntaojianggavin.github.io/projects/Radev"><img src='https://img.shields.io/badge/Radev-Website-green?style=flat&logo=googlechrome&logoColor=green' alt='Radev Website'></a>
 </p>
 
@@ -50,6 +51,7 @@ evaluation and calibration code for CT-Verdict (IID + OOD).
 
 ## Updates
 
+- **[2026-12-21]** Leaderboards refreshed to paper Tables 1–2 (Radev-4B and six new baselines added; qz results); OOD test size corrected to 2,055; Radev-0.8B/2B/4B (qz) checkpoints released on Hugging Face.
 - **[2026-11-24]** The CT-Verdict benchmark and the training and evaluation code are released.
 - **[2026-11-24]** Radev-0.8B and Radev-2B checkpoints are announced and will be released as soon as possible after review.
 
@@ -92,23 +94,30 @@ OOD labels never enter fitting or model selection.
 | Merlin | 66.56 | 56.06 | 79.70 | 0.16 | 0.43 |
 | HealthGPT-M3 | 43.14 | 49.79 | 55.40 | 0.32 | 0.71 |
 | Med3DVLM | 63.13 | 50.44 | 54.94 | 0.28 | 0.65 |
+| Lingshu-7B | 47.08 | 53.12 | 63.56 | 0.19 | 0.57 |
 | InternVL3.5-8B | 43.94 | 53.67 | 72.44 | 0.24 | 0.57 |
 | Hulu-med-4B | 50.71 | 57.72 | 74.71 | 0.13 | 0.47 |
 | Hulu-med-7B | 64.67 | 61.73 | 78.71 | 0.07 | 0.41 |
+| MedGemma-1.5-4B | 40.26 | 50.00 | 67.52 | 0.57 | 1.12 |
+| MedGemma-2-E4B | 54.60 | 51.90 | 64.24 | 0.21 | 0.58 |
 | Qwen3.5-4B | 53.16 | 58.44 | 75.02 | 0.15 | 0.51 |
 | Qwen3.5-9B | 57.90 | 63.08 | 76.58 | 0.09 | 0.44 |
 | OmniCT-3B | 44.79 | 52.28 | 56.73 | 0.16 | 0.54 |
-| OmniCT-7B | 40.27 | 50.00 | 39.73 | 0.25 | 0.61 |
+| OmniCT-7B | 44.86 | 51.86 | 53.20 | 0.18 | 0.56 |
 | HealthGPT-Pro-4B | 70.96 | 65.90 | 76.68 | 0.10 | 0.41 |
 | HealthGPT-Pro-8B | 62.03 | 68.04 | 77.31 | 0.02 | 0.45 |
 | ClinFusion-8B | 65.66 | 56.58 | 64.68 | 0.08 | 0.44 |
 | GPT-5.4 | 70.23 | 69.24 | – | – | – |
+| LingSante-3.1-air-VL | 74.69 | 70.92 | 80.94 | 0.16 | 0.40 |
+| Sage-Med-Preview | 64.14 | 57.57 | 74.91 | 0.16 | 0.48 |
 | OmniMed-Jev | 59.68 | 50.55 | 50.66 | 0.39 | 0.78 |
-| Intern-Decision-2B | 57.32 | 60.66 | 71.09 | 0.02 | 0.48 |
-| Intern-Decision-4B | 64.95 | 60.20 | 70.92 | 0.04 | 0.43 |
+| Intern-Decision-2B | 56.81 | 60.04 | 70.13 | 0.02 | 0.49 |
+| Intern-Decision-4B | 64.57 | 60.42 | 72.04 | 0.03 | 0.43 |
 | Jev-1.14 | 71.39 | 65.14 | 79.31 | 0.04 | 0.37 |
-| **Radev-0.8B (ours)** | 88.20 | 66.59 | 85.48 | 0.01 | 0.17 |
-| **Radev-2B (ours)** | **90.08** | **71.79** | **87.79** | **0.01** | **0.15** |
+| GPT-6 Luna Decision | 74.62 | 67.53 | 78.45 | 0.21 | 0.45 |
+| **Radev-0.8B (ours)** | 90.17 | 72.01 | 87.28 | **0.01** | 0.14 |
+| **Radev-2B (ours)** | <u>90.35</u> | <u>73.51</u> | **88.33** | <u>0.01</u> | <u>0.14</u> |
+| **Radev-4B (ours)** | **90.62** | **75.39** | <u>88.06</u> | 0.01 | **0.14** |
 
 ### CT-Verdict-IID — multiple choice (Choice)
 
@@ -122,9 +131,12 @@ OOD labels never enter fitting or model selection.
 | Merlin | 38.22 | 50.56 | 61.49 | 0.14 | 0.77 |
 | HealthGPT-M3 | 23.12 | 50.19 | 52.93 | 0.25 | 0.89 |
 | Med3DVLM | 28.74 | 50.89 | 52.75 | 0.52 | 1.21 |
+| Lingshu-7B | 20.79 | 52.34 | 58.33 | 0.27 | 0.93 |
 | InternVL3.5-8B | 20.23 | 49.34 | 49.62 | 0.48 | 1.16 |
 | Hulu-med-4B | 30.31 | 52.86 | 64.08 | 0.27 | 0.94 |
 | Hulu-med-7B | 29.00 | 56.00 | 67.44 | 0.17 | 0.83 |
+| MedGemma-1.5-4B | 38.70 | 50.51 | 55.07 | 0.35 | 0.93 |
+| MedGemma-2-E4B | 24.46 | 50.42 | 53.70 | 0.46 | 1.08 |
 | Qwen3.5-4B | 29.69 | 52.54 | 64.87 | 0.29 | 0.92 |
 | Qwen3.5-9B | 36.64 | 54.52 | 67.60 | 0.24 | 0.79 |
 | OmniCT-3B | 23.79 | 50.25 | 55.46 | 0.37 | 1.00 |
@@ -132,13 +144,17 @@ OOD labels never enter fitting or model selection.
 | HealthGPT-Pro-4B | 37.50 | 55.73 | 69.57 | 0.07 | 0.74 |
 | HealthGPT-Pro-8B | 35.93 | 55.89 | 67.80 | 0.08 | 0.76 |
 | ClinFusion-8B | 37.65 | 51.26 | 56.51 | 0.11 | 0.72 |
-| GPT-5.4 | 45.92 | **64.31** | – | – | – |
+| GPT-5.4 | 45.92 | 64.31 | – | – | – |
+| LingSante-3.1-air-VL | 41.62 | 62.03 | 73.52 | 0.41 | 0.96 |
+| Sage-Med-Preview | 38.35 | 57.93 | 70.40 | 0.18 | 0.78 |
 | OmniMed-Jev | 36.06 | 51.39 | 57.91 | 0.37 | 0.93 |
 | Intern-Decision-2B | 38.05 | 58.92 | 68.82 | 0.03 | 0.72 |
-| Intern-Decision-4B | 45.49 | 57.37 | 65.17 | **0.02** | 0.68 |
+| Intern-Decision-4B | 45.49 | 57.37 | 65.17 | <u>0.02</u> | 0.68 |
 | Jev-1.14 | 50.99 | 58.52 | 71.78 | 0.02 | 0.63 |
-| **Radev-0.8B (ours)** | 68.61 | 57.73 | 78.19 | 0.02 | 0.44 |
-| **Radev-2B (ours)** | **71.33** | 62.06 | **81.91** | 0.02 | **0.41** |
+| GPT-6 Luna Decision | 53.36 | **67.08** | 78.95 | 0.20 | 0.68 |
+| **Radev-0.8B (ours)** | 71.63 | 62.80 | 82.14 | 0.02 | 0.40 |
+| **Radev-2B (ours)** | <u>72.13</u> | 63.63 | <u>83.61</u> | 0.02 | <u>0.40</u> |
+| **Radev-4B (ours)** | **72.24** | <u>65.04</u> | **83.77** | **0.01** | **0.39** |
 
 ### CT-Verdict-IID — ordinal severity (Score)
 
@@ -152,9 +168,12 @@ OOD labels never enter fitting or model selection.
 | Merlin | 0.70 | 0.14 | 0.13 | 0.24 | 0.89 |
 | HealthGPT-M3 | 1.04 | 0.18 | 0.06 | 0.12 | 0.83 |
 | Med3DVLM | 0.80 | 0.17 | 0.29 | 0.44 | 1.04 |
+| Lingshu-7B | 1.33 | 0.22 | 0.19 | 0.19 | 0.89 |
 | InternVL3.5-8B | 1.05 | 0.17 | -0.02 | 0.09 | 0.78 |
 | Hulu-med-4B | 1.06 | 0.17 | 0.24 | 0.11 | 0.80 |
 | Hulu-med-7B | 1.39 | 0.24 | 0.22 | 0.25 | 0.95 |
+| MedGemma-1.5-4B | 1.07 | 0.19 | 0.19 | 0.27 | 0.94 |
+| MedGemma-2-E4B | 0.60 | 0.12 | 0.02 | 0.28 | 0.84 |
 | Qwen3.5-4B | 1.12 | 0.19 | 0.23 | 0.14 | 0.85 |
 | Qwen3.5-9B | 1.27 | 0.22 | 0.19 | 0.16 | 0.88 |
 | OmniCT-3B | 1.17 | 0.21 | 0.07 | 0.30 | 0.93 |
@@ -163,43 +182,54 @@ OOD labels never enter fitting or model selection.
 | HealthGPT-Pro-8B | 0.93 | 0.15 | 0.34 | 0.09 | 0.77 |
 | ClinFusion-8B | 1.02 | 0.17 | 0.22 | 0.09 | 0.81 |
 | GPT-5.4 | 0.75 | – | 0.46 | – | – |
+| LingSante-3.1-air-VL | 0.75 | 0.16 | 0.45 | 0.44 | 1.00 |
+| Sage-Med-Preview | 0.77 | 0.14 | 0.39 | 0.14 | 0.77 |
 | OmniMed-Jev | 0.79 | 0.17 | 0.11 | 0.31 | 0.93 |
 | Intern-Decision-2B | 0.57 | 0.10 | 0.40 | 0.07 | 0.68 |
 | Intern-Decision-4B | 0.52 | 0.10 | 0.35 | 0.13 | 0.73 |
 | Jev-1.14 | 0.60 | 0.12 | 0.36 | 0.21 | 0.79 |
-| **Radev-0.8B (ours)** | 0.40 | 0.06 | 0.53 | 0.03 | 0.42 |
-| **Radev-2B (ours)** | **0.39** | **0.06** | **0.54** | **0.02** | **0.41** |
+| GPT-6 Luna Decision | 0.68 | 0.14 | 0.46 | 0.41 | 0.96 |
+| **Radev-0.8B (ours)** | 0.40 | 0.06 | **0.60** | **0.01** | 0.41 |
+| **Radev-2B (ours)** | **0.38** | <u>0.06</u> | 0.57 | <u>0.03</u> | <u>0.40</u> |
+| **Radev-4B (ours)** | <u>0.39</u> | **0.06** | <u>0.60</u> | 0.03 | **0.40** |
 
 ### CT-Verdict-OOD (external volumes, prediction-only)
 
 | Model | Noul Acc↑ | Noul mAUC↑ | Choice Acc↑ | Choice mAUC↑ | Score MAE↓ | Score KRPS↓ |
 |---|---|---|---|---|---|---|
-| LLaVA-Med-7B | 35.80 | 55.80 | 17.60 | 58.50 | 0.653 | 0.152 |
-| RadFM | 55.70 | 43.50 | 55.40 | 46.00 | 0.582 | 0.130 |
-| CT-Chat | 40.00 | 39.70 | 8.90 | 51.30 | 1.440 | 0.229 |
-| M3D-Llama2-7B | 41.80 | 53.10 | 15.70 | 51.40 | 0.993 | 0.222 |
-| Merlin | 61.30 | 69.90 | 11.20 | 62.70 | 0.501 | 0.141 |
-| HealthGPT-M3 | 42.30 | 47.90 | 22.60 | 50.60 | 1.125 | 0.185 |
-| Med3DVLM | 56.40 | 60.30 | 9.10 | 53.90 | 0.910 | 0.197 |
-| InternVL3.5-8B | 42.00 | 64.70 | 18.10 | 56.70 | 0.945 | 0.159 |
-| Hulu-med-7B | 64.90 | 66.20 | 19.60 | 71.40 | 1.417 | 0.237 |
-| Qwen3.5-9B | 54.31 | 65.60 | 25.34 | 61.76 | 1.191 | 0.185 |
-| OmniCT-7B | 41.80 | 45.40 | 14.00 | 57.00 | 0.943 | 0.147 |
-| HealthGPT-Pro-8B | 56.70 | 71.60 | 35.00 | 70.20 | 0.990 | 0.162 |
-| ClinFusion-8B | 55.73 | 47.40 | 58.18 | 57.17 | 1.143 | 0.177 |
-| GPT-5.4 | 63.93 | – | 36.70 | – | 0.763 | – |
-| OmniMed-Jev | 59.90 | 43.80 | 54.20 | 61.80 | 0.558 | 0.123 |
-| Intern-Decision-4B | 63.30 | 64.60 | 53.70 | 58.60 | 0.321 | 0.106 |
-| Jev-1.14 | 62.90 | 71.70 | 53.30 | 67.90 | 0.504 | 0.122 |
-| **Radev-0.8B (ours)** | 69.96 | 72.89 | 65.79 | 72.31 | 0.279 | 0.032 |
-| **Radev-2B (ours)** | **72.72** | **77.61** | **69.29** | **75.16** | **0.234** | **0.028** |
+| LLaVA-Med-7B | 35.80 | 55.80 | 17.60 | 58.50 | 0.65 | 0.15 |
+| RadFM | 55.70 | 43.50 | 55.40 | 46.00 | 0.58 | 0.13 |
+| CT-Chat | 40.00 | 39.70 | 8.90 | 51.30 | 1.44 | 0.23 |
+| M3D-Llama2-7B | 41.80 | 53.10 | 15.70 | 51.40 | 0.99 | 0.22 |
+| Merlin | 61.30 | 69.90 | 11.20 | 62.70 | 0.50 | 0.14 |
+| HealthGPT-M3 | 42.30 | 47.90 | 22.60 | 50.60 | 1.13 | 0.19 |
+| Med3DVLM | 56.40 | 60.30 | 9.10 | 53.90 | 0.91 | 0.20 |
+| Lingshu-7B | 41.54 | 62.30 | 15.86 | 58.22 | 1.61 | 0.27 |
+| InternVL3.5-8B | 42.00 | 64.70 | 18.10 | 56.70 | 0.95 | 0.16 |
+| Hulu-med-7B | 64.90 | 66.20 | 19.60 | 71.40 | 1.42 | 0.24 |
+| Qwen3.5-9B | 54.31 | 65.60 | 25.34 | 61.76 | 1.19 | 0.19 |
+| OmniCT-7B | 41.80 | 45.40 | 14.00 | 57.00 | 0.94 | 0.15 |
+| HealthGPT-Pro-8B | 56.70 | 71.60 | 35.00 | 70.20 | 0.99 | 0.16 |
+| ClinFusion-8B | 55.73 | 47.40 | 58.18 | 57.17 | 1.14 | 0.18 |
+| MedGemma-1.5-4B | 39.95 | 56.73 | 44.94 | 56.99 | 0.84 | 0.15 |
+| MedGemma-2-E4B | 58.24 | 56.20 | 26.34 | 51.21 | 0.37 | 0.11 |
+| LingSante-3.1-air-VL | <u>73.19</u> | <u>79.78</u> | 52.81 | 69.65 | 0.88 | 0.13 |
+| Sage-Med-Preview | 63.40 | 70.11 | 27.59 | 63.95 | 0.62 | 0.12 |
+| GPT-5.4 | 63.93 | – | 36.70 | – | 0.76 | – |
+| OmniMed-Jev | 59.90 | 43.80 | 54.20 | 61.80 | 0.56 | 0.12 |
+| Intern-Decision-4B | 63.30 | 64.60 | 53.70 | 58.60 | 0.32 | 0.11 |
+| Jev-1.14 | 62.90 | 71.70 | 53.30 | 67.90 | 0.50 | 0.12 |
+| GPT-6 Luna Decision | 67.30 | 74.60 | 53.60 | <u>79.00</u> | 0.75 | 0.17 |
+| **Radev-0.8B (ours)** | 70.60 | 76.70 | 69.16 | 76.03 | **0.30** | **0.03** |
+| **Radev-2B (ours)** | **73.37** | 78.64 | <u>70.16</u> | 77.15 | <u>0.31</u> | 0.04 |
+| **Radev-4B (ours)** | 72.61 | **79.81** | **70.29** | **82.40** | 0.32 | <u>0.04</u> |
 
 ## Resources
 
 | Asset | Location |
 |---|---|
 | Benchmark JSON (IID train/test, OOD test) | HF dataset [`Gavinnnnnnnn/CT-Verdict`](https://huggingface.co/datasets/Gavinnnnnnnn/CT-Verdict) |
-| Published checkpoints (0.8B / 2B) | HF models [`Radev-0.8B`](https://huggingface.co/Gavinnnnnnnn/Radev-0.8B), [`Radev-2B`](https://huggingface.co/Gavinnnnnnnn/Radev-2B) (available soon) |
+| Published checkpoints (0.8B / 2B / 4B) | HF models [`Radev-0.8B`](https://huggingface.co/Gavinnnnnnnn/Radev-0.8B), [`Radev-2B`](https://huggingface.co/Gavinnnnnnnn/Radev-2B), [`Radev-4B`](https://huggingface.co/Gavinnnnnnnn/Radev-4B) |
 | Benchmark documentation & statistics | [`doc/`](doc/) |
 | Question → organ binding | [`organ_map.tsv`](organ_map.tsv) |
 
