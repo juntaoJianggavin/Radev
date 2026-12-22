@@ -46,7 +46,7 @@ look, and counterfactual-calibrated training tells it how sure to be. We evaluat
 **CT-Verdict**, a benchmark of single-token verdicts (binary finding presence, multiple choice,
 and ordinal severity) with an IID cohort and a prediction-only OOD cohort.
 
-This repository provides the published model arm, the three-stage training pipeline, and the
+This repository provides the published model checkpoints, the three-stage training pipeline, and the
 evaluation and calibration code for CT-Verdict (IID + OOD).
 
 ## Updates
@@ -82,7 +82,7 @@ Paper Tables 1–2. Acc is per-question exact-match accuracy; mBAcc/mAUC are mac
 finding diseases; Score MAE/KRPS/QWK are over levels 0–4. **Bold** = best in column.
 OOD labels never enter fitting or model selection.
 
-### CT-Verdict-IID — binary findings (Noul)
+### CT-Verdict-IID: binary findings (Noul)
 
 | Model | Acc↑ | mBAcc↑ | mAUC↑ | ECE↓ | Brier↓ |
 |---|---|---|---|---|---|
@@ -119,7 +119,7 @@ OOD labels never enter fitting or model selection.
 | **Radev-2B (ours)** | <u>90.35</u> | <u>73.51</u> | **88.33** | <u>0.01</u> | <u>0.14</u> |
 | **Radev-4B (ours)** | **90.62** | **75.39** | <u>88.06</u> | 0.01 | **0.14** |
 
-### CT-Verdict-IID — multiple choice (Choice)
+### CT-Verdict-IID: multiple choice (Choice)
 
 | Model | Acc↑ | mBAcc↑ | mAUC↑ | ECE↓ | Brier↓ |
 |---|---|---|---|---|---|
@@ -156,7 +156,7 @@ OOD labels never enter fitting or model selection.
 | **Radev-2B (ours)** | <u>72.13</u> | 63.63 | <u>83.61</u> | 0.02 | <u>0.40</u> |
 | **Radev-4B (ours)** | **72.24** | <u>65.04</u> | **83.77** | **0.01** | **0.39** |
 
-### CT-Verdict-IID — ordinal severity (Score)
+### CT-Verdict-IID: ordinal severity (Score)
 
 | Model | MAE↓ | KRPS↓ | QWK↑ | ECE↓ | Brier↓ |
 |---|---|---|---|---|---|
@@ -324,17 +324,17 @@ huggingface-cli download Qwen/Qwen3.5-0.8B --local-dir pretrained/Qwen3.5-0.8B
 # or set LLM_ROOT to an existing model directory
 ```
 
-Only the sizes you actually run are required (the published arm uses 0.8B and 2B).
+Only the sizes you actually run are required (the published checkpoints use 0.8B and 2B).
 
 **2. Frozen 3D encoder + text embedding (`radar_ft`).** These are external assets, not
 bundled in the model repos and not auto-downloaded. Place them under `RADAR_CKPT_ROOT`
 (default `radar_ckpt/`):
 
-- `checkpoint_radar_plus_finetuned.pth` — the RADAR+ encoder (identity `radar_ft`) from
+- `checkpoint_radar_plus_finetuned.pth`: the RADAR+ encoder (identity `radar_ft`) from
   the third-party [DAMO RADAR](https://github.com/alibaba-damo-academy/damo-radar) project
   (Alibaba DAMO Academy); it is not produced by this work. The upstream RADAR architecture
   is Apache-2.0; the ported vendor code is under `radev/train/vendor/`.
-- `infer_text_embedding.pt` — the organ text embedding consumed by the encoder.
+- `infer_text_embedding.pt`: the organ text embedding consumed by the encoder.
 
 Verify the encoder file integrity (the engine checks basename + sha256 + tensor count):
 
