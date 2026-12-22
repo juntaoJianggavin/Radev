@@ -80,7 +80,6 @@ the target organ breaks the verdict.*
 
 Paper Tables 1–2. Acc is per-question exact-match accuracy; mBAcc/mAUC are macro means over
 finding diseases; Score MAE/KRPS/QWK are over levels 0–4. **Bold** = best in column.
-OOD labels never enter fitting or model selection.
 
 ### CT-Verdict-IID: binary findings (Noul)
 
@@ -231,7 +230,7 @@ OOD labels never enter fitting or model selection.
 | Benchmark JSON (IID train/test, OOD test) | HF dataset [`Gavinnnnnnnn/CT-Verdict`](https://huggingface.co/datasets/Gavinnnnnnnn/CT-Verdict) |
 | Published checkpoints (0.8B / 2B / 4B) | HF models [`Radev-0.8B`](https://huggingface.co/Gavinnnnnnnn/Radev-0.8B), [`Radev-2B`](https://huggingface.co/Gavinnnnnnnn/Radev-2B), [`Radev-4B`](https://huggingface.co/Gavinnnnnnnn/Radev-4B) |
 | Benchmark documentation & statistics | [`doc/`](doc/) |
-| Question → organ binding | [`organ_map.tsv`](organ_map.tsv) |
+| Question -> organ binding | [`organ_map.tsv`](organ_map.tsv) |
 
 ## Installation
 
