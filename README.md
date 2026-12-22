@@ -51,9 +51,9 @@ evaluation and calibration code for CT-Verdict (IID + OOD).
 
 ## Updates
 
-- **[2026-12-21]** Leaderboards refreshed to paper Tables 1–2 (Radev-4B and six new baselines added; qz results); OOD test size corrected to 2,055; Radev-0.8B/2B/4B (qz) checkpoints released on Hugging Face.
+- **[2026-12-21]** Leaderboards refreshed to paper Tables 1–2 (Radev-4B and six new baselines added); OOD test size corrected to 2,055; Radev-0.8B/2B/4B checkpoints released on Hugging Face.
 - **[2026-11-24]** The CT-Verdict benchmark and the training and evaluation code are released.
-- **[2026-11-24]** Radev-0.8B and Radev-2B checkpoints are announced and will be released as soon as possible after review.
+- **[2026-11-24]** Radev-0.8B and Radev-2B checkpoints are announced.
 
 ## Framework
 
