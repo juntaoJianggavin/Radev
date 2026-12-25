@@ -79,8 +79,8 @@ the target organ breaks the verdict.*
 ## Results
 
 Paper Tables 1–2. Acc is per-question exact-match accuracy; mBAcc/mAUC are macro means over
-finding diseases; Score MAE/KRPS/QWK are over levels 0–4. **Bold** = best in column,
-<u>underline</u> = runner-up.
+finding diseases; Score MAE/KRPS/QWK are over the 0-based level index (the published
+symbols `1`–`5` map to `0`–`4`). **Bold** = best in column, <u>underline</u> = runner-up.
 
 ### CT-Verdict-IID: binary findings (Noul)
 
