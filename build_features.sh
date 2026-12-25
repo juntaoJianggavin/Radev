@@ -98,7 +98,7 @@ out, limit, enc = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 plan = json.load(open(os.path.join(out, 'shards', 'plan.json'), encoding='utf-8'))
 if plan.get('encoder') != enc:
     sys.exit(f'[radar-cache] FATAL: shards/plan.json 的 encoder={plan.get("encoder")!r} '
-             f'!= 本次 ENCODER={enc!r} —— 切分与编码器不同源（a17）')
+             f'!= 本次 ENCODER={enc!r} —— 切分与编码器不同源')
 metas = []
 for name in sorted(os.listdir(out)):
     p = os.path.join(out, name, 'meta.json')
@@ -110,7 +110,7 @@ if len(metas) != 1:
 sha12, meta = metas[0]
 got_enc = meta.get('encoder_identity')
 if got_enc != enc:
-    sys.exit(f'[radar-cache] FATAL: meta.json 的 encoder_identity={got_enc!r} != {enc!r}（a15）')
+    sys.exit(f'[radar-cache] FATAL: meta.json 的 encoder_identity={got_enc!r} != {enc!r}（身份不符）')
 if os.path.basename(meta['ckpt_path']) != plan.get('ckpt'):
     sys.exit(f'[radar-cache] FATAL: meta 的权重 {os.path.basename(meta["ckpt_path"])} '
              f'与 plan 声明的 {plan.get("ckpt")} 不是同一支')
@@ -120,7 +120,7 @@ print(f'[radar-cache] 对账 encoder={enc} sha12={sha12}'
 if meta.get('probs_pending'):
     n = len(meta.get('probs_pending_items') or [])
     print(f'[radar-cache] ⚠️ 这一支不产概率（文本塔不同源）：probs 列空，'
-          f'待离线重算的 {n} 项见任务 #60 —— ② 级地板在此之前不能报')
+          f'待离线重算的 {n} 项 —— ② 级地板在此之前不能报')
 ok = True
 total_disk = total_plan = 0
 for split, exp in sorted(plan['by_split'].items()):

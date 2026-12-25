@@ -1,4 +1,4 @@
-"""`python -m radev <command>` —— 发表臂入口（训练/评估 + RADAR 特征缓存）。
+"""`python -m radev <command>` —— 发布版入口（训练/评估 + RADAR 特征缓存）。
 
   train        决策原生训练 / 评估 / 地板（透传给 radev.train.loop）
   radar-cache  冻结编码器逐 study 特征缓存（plan / run，透传给 radev.train.cache）

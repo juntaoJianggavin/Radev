@@ -26,7 +26,7 @@ mask 的注入点是 `projector.OrganProjector.forward` 的
 被屏蔽的器官仍被路由指着，只是指过去发现证据不在了。这正是要的因果对比 —— 变的只有
 证据在场性，不是「模型该看哪儿」。
 
-🔴 本模块不改 SFT 路径：`MultiViewDataset` 是 `dataset.JevDataset` 的**外挂包装**，
+🔴 本模块不改 SFT 路径：`MultiViewDataset` 是 `dataset.RadevDataset` 的**外挂包装**，
 每个 index 只调一次 base 的 `__getitem__`（题面/序列/像素全复用），M 个视图之间只差
 一份 clone 过的 `has_feat`。属性访问经 `__getattr__` 透传，`_check_rows` /
 `_dump_slice_stats` / `describe` 都照旧工作。
@@ -56,7 +56,7 @@ def load_organ_bindings(path):
     """`organ_map.tsv` -> ({题名: (组名, 绑定器官行号 tuple)}, sha256, 行数)。
 
     与 `loop._load_organ_map` 读同一张表、同一套校验（表头 / 器官名 ∈ ORGANS / 题名
-    不重复），多带一列 `group` —— 分层采样按组配额，路由/裁剪臂不需要组名所以那边没留。
+    不重复），多带一列 `group` —— 分层采样按组配额，路由/裁剪配置不需要组名所以那边没留。
     这里返回**行号**（`RE.ORGANS.index`）而不是器官名：mask 直接作用在 `has_feat` 的
     行上，名字到行号的换算只该做一次。
     """
@@ -94,7 +94,7 @@ def plan_views(bound, present, n_views, rng, whole_row=None, blind=False):
     `whole_row`（`--racd-mask-whole`，默认 `None` = 老口径：整图槽豁免）：把**整图全局槽**
     并进 target_mask。豁免原本是错的，实测证据是 racd1 的 `gate_frac`：0.0431（step 20）→
     0.0194（step 2000）——「遮掉绑定器官后答对率真的下降」只在 2~4% 的行上成立，λ_corr=0.3
-    被稀释成 ≈0.012，corr 轴基本空转。原因在通路：organ-evidence 臂的切片 token **不进
+    被稀释成 ≈0.012，corr 轴基本空转。原因在通路：organ-evidence 配置的切片 token **不进
     序列**（model.py 对 `imask.sum()==0` 有硬断言），视觉塔到 LLM 只剩两条路 —— 绑定器官的
     证据 token（已被 `organ_box=-1` 拿掉）和 37 个 RADAR 槽。绑定器官槽换成 missing 之后
     **整图槽仍带着 `whole_feat`**，那是全卷的全局摘要，病灶大概率还在里面，答案照样读得出。
@@ -107,7 +107,7 @@ def plan_views(bound, present, n_views, rng, whole_row=None, blind=False):
     无关，拿掉它置信度不该变」，而全局摘要对任何题都不是无关证据，拿掉它真会改后验 ——
     对它施加不变性约束是错的约束（与下面无绑定题同一条理由）。
 
-    `blind`（`--racd-blind`，默认关 = 既有臂逐位不变）：把**最后一槽**换成盲视图 ——
+    `blind`（`--racd-blind`，默认关 = 既有配置逐位不变）：把**最后一槽**换成盲视图 ——
     全部在场槽（含整图槽）一次屏掉。它与前两种视图的语义根本不同：
 
     * target/distractor 问的是「拿掉**这一条**证据，信心该不该掉」，需要一个绑定集来定义
@@ -120,7 +120,7 @@ def plan_views(bound, present, n_views, rng, whole_row=None, blind=False):
     * 🔴 盲视图恒占**最后一槽**，前 `n_views−1` 槽的排布与 RNG 抽样序列和不开 blind 时
       **逐位相同**（`rng.choice` 只在填 distractor 时被调，调用次数由 `n_fill` 定）⇒
       `VIEWS=4 + blind` 的槽 0/1/2 就是 `VIEWS=3` 那三个视图，blind 是**纯增量**的第四槽。
-    * 🔴 blind 要求 `mask_whole=1`（或这条臂序列里压根没有第 37 槽）：否则整图槽仍带
+    * 🔴 blind 要求 `mask_whole=1`（或这条配置序列里压根没有第 37 槽）：否则整图槽仍带
       `whole_feat`，「盲」是假的 —— 那正是上面 `gate_frac` 0.043→0.019 那条泄漏通路。
       这条闸在 `MultiViewDataset.__init__` 里当场炸，不静默降级。
 
@@ -173,7 +173,7 @@ class MultiViewDataset:
     这种错不报错，只让读数变假。所以屏蔽视图一律 `has.clone()` 后再写。
     `feats` 不用动：projector 用 `has_feat` 整行换 `missing`，被掩行的特征值不参与前向。
 
-    🔴 organ-evidence 臂同理要 clone `organ_box` 再写：屏蔽一个器官时，除了 `has_feat=False`
+    🔴 organ-evidence 配置同理要 clone `organ_box` 再写：屏蔽一个器官时，除了 `has_feat=False`
     把证据 token 的 query 换成 `missing`，还要把 `organ_box` 那一行整行设 -1 拿掉 box 区域
     的 K/V（那条路走几何、不受 has_feat 控制），否则反事实只做了「一半」。见 `__getitem__`。
     🔴 `organ_box` 只有 `n_organs`（36）行而 `has_feat` 有 `n_rows`（37）行 —— 整图槽没有
@@ -202,7 +202,7 @@ class MultiViewDataset:
         self.whole_row = n_organs if (self.mask_whole and n_vis == n_organs + 1) else None
         self.n_organs_lim = n_vis if self.whole_row is not None else n_organs
         if self.blind and self.whole_row is None and n_vis == n_organs + 1:
-            raise ValueError('--racd-blind 要 --racd-mask-whole 一起开：这条臂序列里有第 37 个'
+            raise ValueError('--racd-blind 要 --racd-mask-whole 一起开：这条配置序列里有第 37 个'
                              f'整图槽（n_vis={n_vis} == n_organs+1），不遮它的话盲视图仍带 '
                              'whole_feat，c_full − c_blind 量到的是泄漏而不是先验')
 
@@ -308,8 +308,8 @@ class KeepBoundDataset:
     🔴 **这不是省 token 的读数，别当效率报**。`has_feat=False` 只是让 projector 把那一槽
     换成可学的 `missing` 向量（projector.py:78），槽还在序列里、占位符还是一个 →
     **序列长度与视觉 token 数一位都没变**（每器官槽恒 1 个占位符，见 pack.py:238-247；
-    而 organ-evidence 臂的切片 token 根本不进序列，model.py:527 对 `imask.sum()==0` 有
-    硬断言）。所以这条臂量的是**信息充分性**，不是预算削减。
+    而 organ-evidence 配置的切片 token 根本不进序列，model.py:527 对 `imask.sum()==0` 有
+    硬断言）。所以这条配置量的是**信息充分性**，不是预算削减。
 
     🔴 **`bound_whole` 的「没掉」不可解释**。整图第 37 槽带的是 `whole_feat`——全卷全局
     摘要，病灶大概率还在里面。这正是把 racd1 的 `gate_frac` 从 0.0431 压到 0.0194、让
@@ -318,7 +318,7 @@ class KeepBoundDataset:
     口径是 `bound`**（连第 37 槽一起屏）；`bound_whole` 只当它的对照上沿。
 
     🔴 只挂评估路径（loop.py 的 `prompt_only=True` 分支）。挂到训练路径上会改掉
-    SFT/RACD 臂的证据面，那些臂的读数当场失去可比性。
+    SFT/RACD 配置的证据面，那些配置的读数当场失去可比性。
 
     🔴 无绑定的题（`NO_GROUP`，实测 15.67%）与**绑定器官一个都不在场**的题，都**一个槽
     不屏**：前者没有绑定集就没有「非绑定器官」可言（那种题的证据本来就弥散，分诊紧急度看
@@ -338,7 +338,7 @@ class KeepBoundDataset:
         n_organs = int(base.n_organs)
         n_vis = int(getattr(base, 'n_vis', 0))
         if n_vis == 0:
-            raise SystemExit(f'--eval-keep-bound 要 RADAR 器官槽进序列，但这条臂 n_vis=0'
+            raise SystemExit(f'--eval-keep-bound 要 RADAR 器官槽进序列，但这条配置 n_vis=0'
                              f'（n_organs={n_organs}）—— 没有槽可剪')
         self.base = base
         self.bindings = bindings
@@ -522,7 +522,7 @@ class GroupStratifiedSampler(Sampler):
     3. **DDP 步数对齐**：run 按 `j % world_size` 分给各 rank，再把所有 rank 的长度统一
        补到最长（短的从自己头部循环补尾）并截到 `bs` 的整数倍。study 级分片长度不齐会
        让短 rank 先去 barrier、长 rank 还在 backward，600s 后 NCCL watchdog 打死整个
-       job（2026-10-25 s4-2B 实测）—— 这里同款处理。
+       job（实测）—— 这里同款处理。
     """
 
     def __init__(self, ds, *, seed=0, bs=1, rank=0, world_size=1,

@@ -1,24 +1,22 @@
 """训练题集 -> 序列样本（一序列一题），外加 RADAR 器官嵌入的读取层。
 
-计划出处（`.qoder/plans/earnest-mesa-source.md` 步骤 5、§3.2）：
-
 * **一序列一题**。批次里同一 study 的题各自独立成序列，模型答第 k 题时看不见第 k+1 题的
   ground truth —— 打包会让 `gallbladder: surgically absent ⇒ gallstones: No` 这类
   共现捷径不经影像就能走通。
 * **study 级 shuffle**（`StudyShuffledSampler`）：同一 study 的题在批次里连续出现，
   嵌入与记录只读一次；不同 study 之间按 epoch 洗牌。题级 shuffle 会让每条样本都换 study。
-* 题集来自两份**逐题名单**，判据都带 `gate` 列（`analysis/gate.py` 的 ADOPTED）：
-    `out_inventory/question_keep.tsv`  出厂 733,452 道题（`analysis/question_keep_list.py`）
-    `out_newq/newq_keep.tsv`           五族新题（C.26，与出厂链分离，记录在 `out_newq/questions/`）
-  两份名单里的 gate 与当前档位不符 ⇒ FATAL（换档必须重跑名单，旧档名单不能冒充新档）。
+* 题集来自两份**逐题名单**（仓库根，均为当前判据档位下的 keep=1 集）：
+    `question_keep.tsv`  出厂题保留名单（finding / organ / score / side / triage 五族）
+    `newq_keep.tsv`      新题族保留名单（与出厂链分离）
+  判据档位与名单口径见 `doc/DATASET_DOC.md`；换档必须重新生成名单，旧档名单不能冒充新档。
 * `--rules` 是**训练期收窄旋钮**，作用在 keep TSV 的 `rule_class` 列（只有 `finding_*` 非空）
-  上，**没有默认值**：出厂白名单是数据决策（plan §8.1），代码不许替用户选。
+  上，**没有默认值**：出厂白名单是数据决策，代码不许替用户选。
 
 器官嵌入的来源有三条（`feats`）：
 * `cache` —— 读 stage 1 缓存（`radev/train/cache.py`）：`<root>/<sha12>/<split>/<sid>.npz`。
-  缓存不存在时给出指向 `run_radar_cache.sh` 的错误，而不是让 25k 次 `__getitem__` 各自报
+  缓存不存在时给出指向 `build_features.sh` 的错误，而不是让 25k 次 `__getitem__` 各自报
   FileNotFoundError。
-* `live` —— 冻结塔在训练进程里现算（`visual_frontend.py`，plan C.44）：本模块**不自己建塔**，
+* `live` —— 冻结塔在训练进程里现算（`visual_frontend.py`）：本模块**不自己建塔**，
   `frontend` 由 `loop.py` 按 `--encoder` 构造，一个进程一份；行数是身份的属性（36 器官，
   `radar_ft` 再多一个整图 token）。`mode=state-only`（`n_vis=0`）时允许 `frontend=None`。
 * `zeros` —— **冒烟模式**（零嵌入 + `has_feat` 全 False）：只用于验证流水线，
@@ -33,7 +31,6 @@ import json
 import os
 import random
 import re
-import sys
 
 import numpy as np
 import torch
@@ -46,13 +43,13 @@ from . import visual_frontend as VF
 from .slice_frontend import union_crop
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-DEFAULT_KEEP_TSV = os.path.join(REPO, 'out_inventory', 'question_keep.tsv')
-DEFAULT_NEWQ_KEEP = os.path.join(REPO, 'out_newq', 'newq_keep.tsv')
-DEFAULT_NEWQ_DIR = os.path.join(REPO, 'out_newq', 'questions')
-DEFAULT_CACHE = os.path.join(REPO, 'out_radar_emb')
+DEFAULT_KEEP_TSV = os.path.join(REPO, 'question_keep.tsv')
+DEFAULT_NEWQ_KEEP = os.path.join(REPO, 'newq_keep.tsv')
+DEFAULT_NEWQ_DIR = os.path.join(config.OUT, 'newq', 'questions')
+DEFAULT_CACHE = os.path.join(REPO, 'feature_cache')
 
-DEFAULT_TRAIN_JSON = os.path.join(REPO, 'out_dataset_prose_llm', 'train_val.json')
-DEFAULT_EVAL_JSON = os.path.join(REPO, 'out_dataset_prose_llm', 'test.json')
+DEFAULT_TRAIN_JSON = os.path.join(REPO, 'data', 'iid', 'train_val.json')
+DEFAULT_EVAL_JSON = os.path.join(REPO, 'data', 'iid', 'test.json')
 
 _ANSWER_RE = re.compile(r'^Answer:\s*(.+?)\s*$')
 
@@ -98,7 +95,7 @@ def _parse_export_prompt(text):
     """冻结渲染器的三类题面 -> (kind, instructions, options/levels)。
 
     `options` 是 choice 的 `[(key, description)]`；`levels` 是 score 的完整档位短语。
-    同时认两种写法：老语义格式（`- key: desc` / `- level`）与 Jev 单 token 格式
+    同时认两种写法：老语义格式（`- key: desc` / `- level`）与单 token 符号格式
     （`A: desc` / `1: level`）。换模板必须同时改这里（否则解析不出来会比静默错配更早暴露）。
     """
     m = re.search(r'Clinical question: (.*?)\n', text)
@@ -154,7 +151,7 @@ def option_permutation(qid, seed, k):
     `_init_json` 的 `qspace` 只按 qid 建表，并要求同一题名在各卷上的 `AnswerSpace`
     逐字段相同 —— 其中包含 `source_texts`（**按字母序**排的描述元组）。按 (study, qid)
     取置换 ⇒ 同一题在不同卷上轮转不同 ⇒ `source_texts` 不同 ⇒ 装载直接 FATAL
-    （实测 2026-11-11：`organ_lower 在不同卷上的答案空间不一致`）。
+    （实测：`organ_lower 在不同卷上的答案空间不一致`）。
     按 qid 取置换则各卷逐字相同，那条断言原样成立，`self.spaces` / `self.encs`
     这两个按 (kind, qid) 缓存的表也依旧正确 —— 不需要为了这个旋钮放宽任何既有安全网。
     代价是「同一道题在所有病人上用同一个选项序」，而这与现状同级：不轮转时
@@ -165,7 +162,7 @@ def option_permutation(qid, seed, k):
     而分片 eval 是多进程 ⇒ 同一道题在不同片上会拿到不同置换，那份数据直接废掉
     （且废得很安静：每片自己都是自洽的，只有合起来才错）。
     置换只依赖 (qid, seed)，与批次、分片、epoch 的顺序都无关 ⇒ **分片数不变性成立**，
-    这一点与任务 #201 那个「片数会改数」的教训是两回事（那个改的是数值归约顺序）。
+    这一点与「片数会改数」那类教训是两回事（那类改的是数值归约顺序）。
     """
     h = hashlib.sha256(f'{seed}:{qid}'.encode('utf-8')).digest()
     rng = random.Random(int.from_bytes(h[:8], 'big'))
@@ -186,7 +183,7 @@ def apply_option_permutation(rec, seed):
 
     `seed == 0` / 非 symbol 模式 / 非 choice / K < 2 / 置换恰为恒等 ⇒ 原样返回。
     恒等那条很要紧：它保证 `--option-perm 0`（默认）与**没有这个功能时逐字相同**，
-    所有已报数的臂不受影响。
+    所有已报数的基线不受影响。
 
     🔴 本函数只重排**记录**，绝不碰 `_parse_export_prompt`：置换后的记录仍走
     `parse_export_record` 那条冻结通路，所以里面每一道断言（`答案不在选项集`、
@@ -250,7 +247,7 @@ def parse_export_record(rec, slices=None, no_count=False):
     `Answer: …` 语义答案解析。符号模式在这里就断言 choice 的类名是单个小写字母、
     答案在类名里，装载时 `pack.encode_space` 再断言每个符号恰好 1 token。
 
-    `slices` 是本臂的实际切片数（来自 sfrontend；None = 无切片流）；`no_count`
+    `slices` 是本配置的实际切片数（来自 sfrontend；None = 无切片流）；`no_count`
     见 `rewrite_prompt_slices` 的两条口径。训练与评估走同一处，不会一侧改一侧不改。
     """
     symbol_mode = rec.get('answer_format') == 'symbol'
@@ -382,15 +379,6 @@ FINDING_RULES = ('asserted_positive', 'explicit_negative', 'hedged_positive',
                  'organ_backed_negative')
 
 
-def _gate():
-    """`analysis/gate.py` —— 「名单带着哪一档判据」的唯一实现（不在这里重写一份）。"""
-    ana = os.path.join(REPO, 'analysis')
-    if ana not in sys.path:
-        sys.path.insert(0, ana)
-    import gate as G
-    return G
-
-
 def _cache_meta(root, d):
     """<root>/<d>/meta.json 是否是一份编码器缓存（而不是清单/反向列表的元数据）。"""
     mp = os.path.join(root, d, 'meta.json')
@@ -413,7 +401,7 @@ def resolve_cache(root=DEFAULT_CACHE, sha12=None):
     if not os.path.isdir(root):
         raise SystemExit(
             f'RADAR 缓存根目录不存在：{root}\n'
-            f'  stage 1（Part A 步骤 4）还没跑过 —— 先 `GO=1 bash run_radar_cache.sh`，'
+            f'  stage 1 还没跑过 —— 先 `GO=1 bash build_features.sh`，'
             f'或换 `--cache-root` 指向已有缓存；`--feats zeros` 只能用来验流水线，不能报数。')
     if sha12 is None:
         cands = sorted(d for d in os.listdir(root)
@@ -427,7 +415,7 @@ def resolve_cache(root=DEFAULT_CACHE, sha12=None):
     d = os.path.join(root, sha12)
     mp = os.path.join(d, 'meta.json')
     if not os.path.isfile(mp):
-        raise SystemExit(f'缺 {mp} —— 缓存目录不完整（a15 的身份文件），不能续跑也不能读')
+        raise SystemExit(f'缺 {mp} —— 缓存目录不完整（编码器身份文件），不能续跑也不能读')
     meta = _cache_meta(root, sha12)
     if meta is None:
         raise SystemExit(f'{mp} 不是编码器缓存 meta（缺 organs / encoder_identity）')
@@ -441,31 +429,26 @@ def load_keep_rows(keep_tsv=DEFAULT_KEEP_TSV, rules=None, newq_keep=DEFAULT_NEWQ
     """两份名单的 keep=1 行 -> 每行一个 `(split, sid, question, prefix, rule_class)`。
 
     `prefix`：出厂题 = 题名前缀（`finding_` / `score_` / `side_` / `organ_`）；
-    新题 = 族名（`compartment` / …），记录在 `out_newq/questions/` 里。
+    新题 = 族名（`compartment` / …）。
     `rules`（必填，无默认）：只保留 `rule_class ∈ rules` 的 `finding_*` 行；
-    其余前缀不受它管（它们各自有自己的判据，见 plan §8.1 与 C.26）。
+    其余前缀不受它管（它们各自有自己的判据，见 doc/DATASET_DOC.md）。
     """
     if not rules:
-        raise SystemExit('--rules 必须显式给（无隐式默认值，plan §8.1 是数据决策）：'
+        raise SystemExit('--rules 必须显式给（无隐式默认值，白名单是数据决策）：'
                          '逗号分隔，取值域 ' + '/'.join(FINDING_RULES))
     rules = tuple(rules)
     bad = [r for r in rules if r not in FINDING_RULES]
     if bad:
         raise SystemExit(f'--rules 里有未知规则 {bad}；取值域 ' + '/'.join(FINDING_RULES))
 
-    G = _gate()
-    rows, gate_seen, hist = [], set(), collections.Counter()
+    rows, hist = [], collections.Counter()
     with open(keep_tsv, encoding='utf-8') as f:
         head = f.readline().rstrip('\n').split('\t')
-        if 'gate' not in head:
-            raise SystemExit(f'{keep_tsv} 没有 `gate` 列 —— 这份名单不知道自己是用哪一档切的，'
-                             f'不能吃（重跑 analysis/question_keep_list.py）')
         ix = {c: i for i, c in enumerate(head)}
         for line in f:
             d = line.rstrip('\n').split('\t')
             if d[ix['keep']] != '1':
                 continue
-            gate_seen.add(d[ix['gate']])
             pre, rc = d[ix['prefix']], d[ix['rule_class']]
             if pre == 'finding_':
                 if rc not in rules:
@@ -476,30 +459,18 @@ def load_keep_rows(keep_tsv=DEFAULT_KEEP_TSV, rules=None, newq_keep=DEFAULT_NEWQ
             rows.append((d[ix['split']], d[ix['study_id']], d[ix['question']], pre, rc))
             hist[pre + (rc or '')] += 1
 
-    if gate_seen != {G.ADOPTED}:
-        raise SystemExit(f'{keep_tsv} 是按 {sorted(gate_seen)} 切的，当前判据档位是 '
-                         f'{G.ADOPTED} —— 换档要重跑 analysis/question_keep_list.py，'
-                         f'不能让旧档的名单冒充新档')
-
     if not os.path.isfile(newq_keep):
-        raise SystemExit(f'缺 {newq_keep} —— 五族新题名单（C.26），重跑 analysis/newq_allow_list.py')
-    nq_gate = set()
+        raise SystemExit(f'缺 {newq_keep} —— 新题族保留名单（见 README「Data preparation」）')
     with open(newq_keep, encoding='utf-8') as f:
         head = f.readline().rstrip('\n').split('\t')
-        if 'gate' not in head:
-            raise SystemExit(f'{newq_keep} 没有 `gate` 列（同 keep TSV 的理由）')
         ix = {c: i for i, c in enumerate(head)}
         for line in f:
             d = line.rstrip('\n').split('\t')
             if d[ix['keep']] != '1':
                 continue
-            nq_gate.add(d[ix['gate']])
             fam = d[ix['family']]
             rows.append((d[ix['split']], d[ix['study_id']], d[ix['question']], fam, ''))
             hist[fam] += 1
-    if nq_gate != {G.ADOPTED}:
-        raise SystemExit(f'{newq_keep} 是按 {sorted(nq_gate)} 切的，当前判据档位是 {G.ADOPTED}'
-                         f' —— 重跑 analysis/newq_allow_list.py')
     return rows, hist
 
 
@@ -509,16 +480,16 @@ VIS_TOKEN_MODES = ('all', 'organs', 'whole')
 def select_vis_tokens(n_rows, n_organs, mode):
     """(缓存行数, 器官数, 模式) -> `(projector 行序的 npz 行号, pn, ph)`。
 
-    三臂都挂在同一条基座（radar_ft 缓存、37 槽、oev、s32）上，只改「哪些行进序列」：
-      `all`    = 主臂原样（36 器官 + 1 整图）；
-      `organs` = A4「去掉整图 token」：只给 36 个器官槽，第 37 行不读也不进序列；
-      `whole`  = A3「只用整图一个 token」：序列里 1 个视觉 token，projector 建在
+    三个模式都挂在同一条基座（radar_ft 缓存、37 槽、器官证据、32 层）上，只改「哪些行进序列」：
+      `all`    = 基线原样（36 器官 + 1 整图）；
+      `organs` = 「去掉整图 token」：只给 36 个器官槽，第 37 行不读也不进序列；
+      `whole`  = 「只用整图一个 token」：序列里 1 个视觉 token，projector 建在
                  `(n_organs=0, has_whole=True)` 上 ⇒ `n_tok=1`，第 37 行走到行号 0。
     `pn/ph` 是 projector 该用的器官数与整图标志（`n_vis = pn + ph`），model 与 dataset
     必须同一次推导，否则 `_check_rows` 那句「占位符数 == 槽数」在装配期就炸。
 
     🔴 **收窄必须真是收窄**：`organs`/`whole` 在没有整图行的缓存上（`n_rows == n_organs`，
-    即 pretrain 那一支）与主臂逐位相同，却会挂上 `-vtorgans`/`-vtwhole` 的标签 ——
+    即 pretrain 那一支）与基线逐位相同，却会挂上 `-vtorgans`/`-vtwhole` 的标签 ——
     那种假消融比没有消融更坏（读表的人以为它测过），所以当场拒。
     """
     mode = str(mode or 'all')
@@ -531,7 +502,7 @@ def select_vis_tokens(n_rows, n_organs, mode):
         return tuple(range(n_rows)), n_organs, n_rows > n_organs
     if n_rows == n_organs:
         raise SystemExit(f'vis_tokens={mode} 在这份缓存上是空操作：它只有 {n_rows} 行、'
-                         '没有整图行可去/可留 —— 用 all（A3/A4 都定义在 radar_ft 的 37 行上）')
+                         '没有整图行可去/可留 —— 用 all（两个收窄模式都定义在 radar_ft 的 37 行上）')
     if mode == 'organs':
         return tuple(range(n_organs)), n_organs, False
     return (n_organs,), 0, True
@@ -540,11 +511,11 @@ def select_vis_tokens(n_rows, n_organs, mode):
 def slot_permutation(study_id, seed, k):
     """`(study, seed) -> range(k) 的一个置换`；`seed == 0` ⇒ 恒等（跨进程稳定）。
 
-    A1（去解剖索引）的第二半：36 个器官槽的**行序**按 study 打乱，配套的第一半是
-    `OrganProjector(index=False)`（把身份嵌入换成一个共享向量）。缺任何一半都不是这条臂：
+    去解剖索引消融的第二半：36 个器官槽的**行序**按 study 打乱，配套的第一半是
+    `OrganProjector(index=False)`（把身份嵌入换成一个共享向量）。缺任何一半都不是这个消融：
     只换共享向量而留着固定行序，第 20 行永远是肝，位置本身就是索引；只打乱行序而留着
     `nn.Embedding`，身份嵌入跟着位置走，模型学到的「位置 j 是谁」在每卷上都不一样 ——
-    那是另一条臂（索引存在但错配），不在本次四臂里。
+    那是另一种配置（索引存在但错配），不在这组消融里。
 
     键是 **study_id**：特征行、`organ_box`、`organ_zprof` 都是逐卷的，同一卷的所有题
     必须看到同一个槽序（否则 `has_feat`/region 与向量的对应会逐题漂）。
@@ -561,7 +532,7 @@ def slot_permutation(study_id, seed, k):
     return tuple(p)
 
 
-class JevDataset(Dataset):
+class RadevDataset(Dataset):
     """一个 split 的题集。构造时把记录整份读进内存（train 2.2 s / 0.58 GB，实测），
     每个 sample 现拼序列（`pack.build_example`，模板的唯一实现）。"""
 
@@ -599,7 +570,7 @@ class JevDataset(Dataset):
         self.organ_stats = collections.Counter()
         if self.organ_crop != 'off':
             if sfrontend is None:
-                raise SystemExit('organ_crop != off 但没有切片前端 —— 裁剪臂要切片流'
+                raise SystemExit('organ_crop != off 但没有切片前端 —— 裁剪配置要切片流'
                                  '（原生通道关掉时该旋钮无物可裁）')
             if not organ_map:
                 raise SystemExit('organ_crop != off 但 organ_map 空 —— 发布版自带 '
@@ -635,7 +606,7 @@ class JevDataset(Dataset):
             self.n_organs = len(meta['organs'])
             self.n_rows = self.n_organs + (1 if meta.get('has_whole') else 0)
             if n_organs and int(n_organs) != self.n_organs:
-                raise SystemExit(f'n_organs={n_organs} != 缓存 meta 的 {self.n_organs}（a15）')
+                raise SystemExit(f'n_organs={n_organs} != 缓存 meta 的 {self.n_organs}（编码器身份不符）')
         elif feats == 'none':
             self.n_organs = int(n_organs) if n_organs else RE.N_ORGANS
             self.n_rows = self.n_organs
@@ -650,7 +621,7 @@ class JevDataset(Dataset):
         if self.feats_mode == 'none':
             if self.vis_tokens != 'all':
                 raise SystemExit(f'feats=none（纯 2D）没有 3D 特征行，vis_tokens={self.vis_tokens} '
-                                 '无物可选 —— 这条臂只有切片通道')
+                                 '无物可选 —— 这条配置只有切片通道')
             self.vis_rows = tuple(range(self.n_rows))
             self.proj_n_organs, self.proj_has_whole = self.n_organs, self.n_rows > self.n_organs
         else:
@@ -687,7 +658,7 @@ class JevDataset(Dataset):
                                  '（off / z / mask 都保持全幅平面，可用）')
             if self.fusion_pool or organ2d:
                 raise SystemExit('--organ-evidence 与 --fusion-pool/--organ2d 不合：'
-                                 '三条臂都改器官段的序列/嵌入结构')
+                                 '三个配置都改器官段的序列/嵌入结构')
             if self.feats_mode == 'none':
                 raise SystemExit('feats=none（纯 2D）不能配 organ_evidence：query 是 '
                                  'projector 器官嵌入，器官槽必须在序列里')
@@ -712,13 +683,13 @@ class JevDataset(Dataset):
                 raise SystemExit('organ2d 需要切片前端 —— 2D 证据来自宿主塔对切片的前向')
             if self.organ_crop != 'off':
                 raise SystemExit('--organ2d 与 --organ-crop 不合：裁剪改掉切片的平面坐标系，'
-                                 'organ_box 的空间归属就断了（本臂的器官定位读 organ_box 原值）')
+                                 'organ_box 的空间归属就断了（本配置的器官定位读 organ_box 原值）')
             if self.fusion_pool:
                 raise SystemExit('--organ2d 与 --fusion-pool 不合：两者都改切片段的序列结构，'
                                  'organ2d 的口径是切片块整个不出现在序列里')
             if self.feats_mode == 'none':
                 raise SystemExit('feats=none（纯 2D）不能配 organ2d：残差的基座是 projector '
-                                 '器官槽，这条臂 3D 槽必须在序列里')
+                                 '器官槽，这条配置 3D 槽必须在序列里')
             if self.feats_mode == 'zeros':
                 raise SystemExit('--organ2d 配 --feats zeros：zeros 没有 npz 也就没有 '
                                  'organ_box，聚合恒无效 —— 只能验流水线，不许报数')
@@ -737,12 +708,12 @@ class JevDataset(Dataset):
                 raise SystemExit('--organ-acquire 需要 --organ-evidence（获取动作掩的是证据槽）')
             if self.n_vis != self.n_organs + 1:
                 raise SystemExit('--organ-acquire 要整图槽（n_vis==n_organs+1）：整图是可获取'
-                                 '动作之一，没有第 37 槽这条臂的动作空间就缺了一格')
+                                 '动作之一，没有第 37 槽这条配置的动作空间就缺了一格')
             if not organ_map:
                 raise SystemExit('organ_acquire 需要 organ_map（题绑定 -> route_mask 的获取偏好）')
         if self.vis_tokens == 'whole':
             if sfrontend is not None:
-                raise SystemExit('vis_tokens=whole 与切片通道不合：A3 的口径是序列里**只有**'
+                raise SystemExit('vis_tokens=whole 与切片通道不合：whole 的口径是序列里**只有**'
                                  '那一个整图 token —— 给它 --slices 0')
             if self.organ_evidence or self.organ2d:
                 raise SystemExit('vis_tokens=whole 与 --organ-evidence/--organ2d 不合：两者的'
@@ -752,7 +723,7 @@ class JevDataset(Dataset):
                                  '视觉占位符')
             if self.organ_route:
                 raise SystemExit('vis_tokens=whole 与 --organ-route 不合：路由缩放作用在器官槽上，'
-                                 '这条臂没有器官槽')
+                                 '这条配置没有器官槽')
         self.slot_perm = int(slot_perm or 0)
         self._perm_cache = collections.OrderedDict()
         if self.slot_perm and self.feats_mode == 'zeros':
@@ -818,11 +789,11 @@ class JevDataset(Dataset):
             if miss:
                 raise SystemExit(
                     f'{split} 有 {len(miss)} 个 study 的嵌入不在缓存里（例：{miss[:3]}）\n'
-                    f'  先跑 stage 1：`GO=1 bash run_radar_cache.sh`（Part A 步骤 4，'
-                    f'当前 {self.shard_dir}）')
+                    f'  先跑 stage 1：`GO=1 bash build_features.sh`'
+                    f'（当前 {self.shard_dir}）')
 
     def _load_records(self):
-        """出厂记录（`out_v3/{split}.jsonl`）与新题记录（`out_newq/questions/{split}.jsonl`）
+        """出厂记录（`config.OUT/{split}.jsonl`）与新题记录（`DEFAULT_NEWQ_DIR/{split}.jsonl`）
         各读一遍，按 study_id 归并。key 是 (source, study_id)，source ∈ {'factory','newq'}。
         合并集（`train+val`）= 每个成员 split 的两个文件都读。"""
         paths = {}
@@ -859,7 +830,7 @@ class JevDataset(Dataset):
         raise SystemExit(
             f'{self.json_path} 里的 {(key[0], key[1])} 不在一份 keep 名单里，而文件装载的是 '
             f'{self.splits} —— 没有 split 列就不知道该读 train/ 还是 val/ 的 npz。'
-            '检查导出链与 out_inventory_prose_llm/question_keep.tsv 是否同源。')
+            '检查导出链与仓库根 question_keep.tsv 是否同源。')
 
     def _init_json(self, only_prefixes):
         """导出 `train_val.json` / `test.json` -> 与 test 逐字同源的训练序列。
@@ -870,7 +841,7 @@ class JevDataset(Dataset):
         `--rules` 照常生效：`finding_*` 行按名单的 `rule_class` 过滤，其余前缀不受管。
         """
         if not self.rules:
-            raise SystemExit('导出 JSON 模式同样要 --rules（无隐式默认值，plan §8.1）')
+            raise SystemExit('导出 JSON 模式同样要 --rules（无隐式默认值，白名单是数据决策）')
         bad = [r for r in self.rules if r not in FINDING_RULES]
         if bad:
             raise SystemExit(f'--rules 里有未知规则 {bad}；取值域 ' + '/'.join(FINDING_RULES))
@@ -987,7 +958,7 @@ class JevDataset(Dataset):
 
         整图行**永远钉在最后一位**：projector 的行序里它排在器官行之后，
         `model._evidence_embeds` 的整图分支按 `k == n_organs` 认它；把它一起洗进置换
-        就同时改了两件事（内容顺序 + 那条分支的判据），不是这条臂要测的东西。
+        就同时改了两件事（内容顺序 + 那条分支的判据），不是这条配置要测的东西。
         """
         vr = self.vis_rows
         if not self.slot_perm or len(vr) < 2:
@@ -1018,7 +989,7 @@ class JevDataset(Dataset):
             return [inv[k] for k in ks]
         except KeyError as e:
             raise SystemExit(f'器官行 {e} 不在本轮选中的特征行里（vis_tokens='
-                             f'{self.vis_tokens}）—— 按器官名查槽位的臂没被关掉？）')
+                             f'{self.vis_tokens}）—— 按器官名查槽位的配置没被关掉？）')
 
     def _feats(self, sid):
         if self.feats_mode == 'zeros' or not self.need_feats:
@@ -1050,7 +1021,7 @@ class JevDataset(Dataset):
 
         LRU 里存的始终是 npz 原序的整份（`want_whole` 读来的 n_rows 行），选择发生在读缓存
         之后：置换以 study 为键，缓存按 study 复用，两边都不必知道对方。恒等（`all` +
-        `slot_perm=0`）时**原对象直接返回**，不做一次 gather —— 主臂与今天逐位相同，
+        `slot_perm=0`）时**原对象直接返回**，不做一次 gather —— 基线与今天逐位相同，
         连浮点张量的内存布局都不变。
         """
         sel, _ = self._perm(sid)
@@ -1075,7 +1046,7 @@ class JevDataset(Dataset):
             raise SystemExit(
                 f'feats={self.feats_mode} 这条路上没有概率列：现算只出特征，不带文本塔。'
                 'radar_ft 的文本塔是英文的（词表 30522），中文 .pt 与它不同源 —— '
-                '② 级地板要先从缓存 feats + 英文 prompt 的文本嵌入离线重算 probs（任务 #60），'
+                '② 级地板要先从缓存 feats + 英文 prompt 的文本嵌入离线重算 probs，'
                 '拿中文嵌入去配英文塔得到的是一列语义错位的数')
         with np.load(self.shard_path(sid)) as z:
             return tuple(str(k) for k in z['prob_keys']), z['probs']
@@ -1083,10 +1054,10 @@ class JevDataset(Dataset):
     def _box_sel(self, sid):
         """`organ_box` / `organ_zprof` 的行序（只含器官行）—— 与 `_feats` 同一个置换。
 
-        这两张表与特征行同源（同一卷、同一个器官），A1 打乱槽序时它们必须跟着走：
+        这两张表与特征行同源（同一卷、同一个器官），去解剖索引消融打乱槽序时它们必须跟着走：
         证据 token 读的是「第 j 行的向量 + 第 j 行的 box」，两边不同步就等于给每个器官
         配了别人的位置 —— 那测的不再是索引，是几何错配。
-        返回 `None` = 恒等（调用方不索引 ⇒ 主臂逐位不变）。
+        返回 `None` = 恒等（调用方不索引 ⇒ 基线逐位不变）。
         """
         if not self.slot_perm or len(self.vis_rows) < 2:
             return None
@@ -1156,7 +1127,7 @@ class JevDataset(Dataset):
         """题 -> crop 定位元组或 None（fallback 逐题计数）。
 
         顺序：题名查表（no_row / no_organs）→ 卷的 organ_box（no_box，含 mask 里全无该类）
-        → 并集 bbox（union_crop 管 margin/最小边）。`mask` 臂再读 organ_zprof，把绑定
+        → 并集 bbox（union_crop 管 margin/最小边）。`mask` 配置再读 organ_zprof，把绑定
         器官的逐层体素数并集作为第 7 位一起返回；旧缓存缺列 → 第 7 位 None（逐题回退
         z 口径：bbox 的 z 范围、平面全幅，计 mask_noprof）。organ_crop == 'off' 时本函数不被调用。
         """
@@ -1187,7 +1158,7 @@ class JevDataset(Dataset):
         return box + (occ,)
 
     def _space(self, question, ins):
-        """a14 的跨 study 一致性：同一题名在不同 study 上必须给出同一个答案空间
+        """跨 study 一致性断言：同一题名在不同 study 上必须给出同一个答案空间
         （题面由 criteria 生成，理论上恒定；写在这里是因为 `space_for` 只看单条记录）。
 
         导出 JSON 分支不重推：候选文本（尤其 score 的完整档位短语）只存在于题面里，
@@ -1332,7 +1303,7 @@ class JevDataset(Dataset):
     def collate(self, batch):
         """pad 到 batch 内最长；`cand_ids` 保持 ragged（模型按样本各自打分）。
 
-        B 支的像素是**拼接**而不是堆叠：`pixel_values` 的行数由每片的 patch 数定，各样本
+        切片通路的像素是**拼接**而不是堆叠：`pixel_values` 的行数由每片的 patch 数定，各样本
         可以不同，堆不成方阵。拼接序 = (样本序, 片序)，与序列里图像占位符的行序一致，
         `model._embed` 的 `masked_scatter` 就按这个序填；`pix_rows`/`n_img` 让模型能把
         属于某个样本的那段切回来（评估路径逐候选复制像素时要用）。
@@ -1463,7 +1434,7 @@ class StudyShuffledSampler(Sampler):
 
     🔴 study 级分片的样本数不相等；DDP 每个 optimizer step 都要全员 allreduce，
     短的 rank 先耗尽数据去 barrier、长的还在 backward ⇒ 600s 后 NCCL watchdog
-    打死整个 job（2026-10-25 s4-2B 在 step ~6900 实测）。因此 world_size>1 时
+    打死整个 job（曾在 step ~6900 实测）。因此 world_size>1 时
     所有 rank 的 `__len__` 统一补到最长分片，短的 rank 从自己的分片头部循环重复
     补尾 —— 重复占 <1%，换全员步数一致。
 

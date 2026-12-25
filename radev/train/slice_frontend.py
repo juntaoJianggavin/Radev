@@ -1,6 +1,5 @@
-"""B 支的第二条视觉通路：体数据 -> N 张切片 -> 宿主自己的 processor 张量。
+"""第二条视觉通路：体数据 -> N 张切片 -> 宿主自己的 processor 张量。
 
-计划出处：`.qoder/plans/earnest-mesa-source.md` 的 B 支（原生多模态宿主 + RADAR 附加编码器）。
 与 `visual_frontend.py` 是**并列**的两条通路，不是它的替代：那边出 36/37 个器官向量走
 projector，这边出 `pixel_values`/`image_grid_thw` 走宿主自带的视觉塔。序列里两种插槽
 各占各的 token id，接线见 `model.py` 的 `_embed`。
@@ -11,11 +10,11 @@ projector，这边出 `pixel_values`/`image_grid_thw` 走宿主自带的视觉�
    pad 到 (96,256,384) + HU [-300,400] + 全体积 min-max 归一）。理由不是省事 —— 两条
    通道看的是同一个 ROI、同一个窗，「视觉有贡献」的读数才不会被「一个看了 ROI 一个看了
    全卷」这种预处理差异污染。代价是原生塔看到的是被 anisotropic resize 过的图，
-   与它预训练时的自然图像分布差得更远；这条**必须在消融里单独立项**，不能默认无事。
-2. **off 臂的切片下标是 `linspace` 的确定性均匀采样**，不依数据（不做「挑有病灶的层」）；
-   `--organ-crop mask` 是显式对立的器官先验臂：按题绑定器官的 stitched-mask 逐层体素
-   剖面选层。挑层等于把一维定位信息变成先验，所以两臂必须各自立项、同参数对照，
-   不能把 mask 臂的读数当成模型自己学会了定位。
+   与它预训练时的自然图像分布差得更远；这条**必须在消融里单独消融**，不能默认无事。
+2. **off 配置的切片下标是 `linspace` 的确定性均匀采样**，不依数据（不做「挑有病灶的层」）；
+   `--organ-crop mask` 是显式对立的器官先验配置：按题绑定器官的 stitched-mask 逐层体素
+   剖面选层。挑层等于把一维定位信息变成先验，所以两个配置必须各自独立、同参数对照，
+   不能把 mask 配置的读数当成模型自己学会了定位。
 3. **盘上缓存存 uint8 切片，不存 `pixel_values`**。processor 的输出形状由 config 的
    patch/merge 定，换宿主就作废；uint8 切片与宿主无关，且比 fp32 张量小 **25 倍**
    （32 片 345×410：4.5 MB vs 112.5 MB）。processor 每 epoch 重跑一遍，代价是 CPU 时间，
@@ -42,7 +41,7 @@ from .. import config
 from . import volume
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-DEFAULT_ROOT = os.path.join(REPO, 'out_slice_cache')
+DEFAULT_ROOT = os.path.join(REPO, 'slice_cache')
 
 
 def pick_indices(n_avail: int, n_want: int) -> np.ndarray:
@@ -185,11 +184,11 @@ class SliceFrontend:
     必须同目录**：patch/merge/mean-std 都写在那份 config 里，混用会得到 grid 与占位数
     不一致的序列。
 
-    `organ_crop != 'off'`（B 支器官裁剪臂）：多一条**按题取层分支** —— 缓存整卷全幅
+    `organ_crop != 'off'`（器官裁剪配置）：多一条**按题取层分支** —— 缓存整卷全幅
     `<Mreq>c_`（Mreq=max(n_slices, crop_cache_n)），取数时按题绑定器官的定位列选层：
     `z`=bbox 的 z 范围（平面全幅）、`bbox`=z 范围+平面裁、`mask`=逐层器官体素剖面
     （平面全幅）。读数都是「器官先验（+高分辨率）」的合成增益（与上游 `_center_crop`
-    同一性质），**不是**模型自己学会定位。该臂的对照 = 同参数 `--organ-crop off`。
+    同一性质），**不是**模型自己学会定位。该配置的对照 = 同参数 `--organ-crop off`。
     `crop=None`（本卷缺 box / 组无类目）逐题回退 off 文件与 off 口径，计数 crop_nobox。
     """
 
@@ -231,7 +230,7 @@ class SliceFrontend:
                      'merge_size': self.merge, 'img_ids': self.img_ids}
 
     def path(self, split: str, sid: str) -> str:
-        """本臂的切片缓存路径：off → `<n>s_`（历史命名，逐位不变）；裁剪 → `<Mreq>c_`。"""
+        """本配置的切片缓存路径：off → `<n>s_`（历史命名，逐位不变）；裁剪 → `<Mreq>c_`。"""
         if self.organ_crop == 'off':
             return self._path_off(split, sid)
         return os.path.join(self.root, split, f'{self.mreq}c_{sid}.npz')
@@ -248,7 +247,7 @@ class SliceFrontend:
         从 `<Mreq>c_` 全幅缓存里按模式选层；`bbox` 额外平面裁剪，`mask` 用第 7 位
         逐层器官体素剖面选层（见 `crop_select`/`mask_select`/`union_crop`）。
         `crop=None`：off 口径（`<n>s_` 全幅 n_slices 片）—— organ_crop 非 off 时这是
-        逐题回退（无映射/组无类目/卷缺 box），计数 crop_nobox，输出与 off 臂逐位相同。
+        逐题回退（无映射/组无类目/卷缺 box），计数 crop_nobox，输出与 off 配置逐位相同。
 
         `with_layers=True`（`--organ2d` 用）：多返回**每片在 padded 体积里的层号**
         （off 口径 = 缓存 `indices`；裁剪口径 = `indices[选中位置]`）。空间归属的 z
@@ -329,7 +328,7 @@ class SliceFrontend:
     def _masked(self, m: tuple, crop: tuple) -> tuple:
         """缓存的 (slices, idx) + crop -> (送 processor 的片堆, 选中片的层号)。
 
-        crop 前 6 位是 bbox，第 7 位（仅 mask 臂）是逐层器官体素剖面。`z` 只按 bbox 的
+        crop 前 6 位是 bbox，第 7 位（仅 mask 配置）是逐层器官体素剖面。`z` 只按 bbox 的
         z 范围选层、平面保持全幅；`bbox` 再加平面裁；`mask` 按剖面选层、平面全幅。
         """
         slices, idx = m
@@ -350,8 +349,8 @@ class SliceFrontend:
 
     def _from_volume(self, sid: str, split: str, n_want: int,
                      allow_fewer: bool = False, vol: str | None = None):
-        """现读体积出 n_want 片。`allow_fewer`：层数不足时取满全层 —— 仅裁剪臂缓存用；
-        off 臂不松（D < n_slices 照旧抛错，那是序列占位数会裂的硬错）。
+        """现读体积出 n_want 片。`allow_fewer`：层数不足时取满全层 —— 仅裁剪配置缓存用；
+        off 配置不松（D < n_slices 照旧抛错，那是序列占位数会裂的硬错）。
 
         `vol`：数据集记录自带的图像路径。按 sid 拼出的默认路径不存在（外源 sid
         不在 iid 下）时才用它 —— IID 侧两条路径同一文件，不受影响。
@@ -388,7 +387,7 @@ class SliceFrontend:
         """`_process` 的备忘（`proc_lru>0` 才开；缺省 0 = 逐位是老行为）。
 
         为什么值得记：`_process` 是 raw uint8 切片的**纯函数**，同一 key 的产物逐位相同
-        （`analysis/check_process_determinism.py` 核过 5 卷 × OMP 1/2/4/8/16/不设 六档的
+        （确定性核对过 5 卷 × OMP 1/2/4/8/16/不设 六档的
         sha256 全同）。而它很贵 —— 32 片 345×410 实测 0.70 s（OMP=1）/ 4.2 s（不设，
         40 线程在小张量上互踩），产物 18304×1536 fp32 = 112.5 MB。上面那层 `_mem` 只
         省了盘上 npz 的读，**命中了照样重跑 processor**（275 行那条），所以整卷 eval 的
@@ -396,12 +395,12 @@ class SliceFrontend:
 
         同卷的题是**连着出**的 —— test.json 56825 题 / 5080 卷 = 每卷 11.19 题且卷内连续
         （实测 hit_mem 91%）；`StudyShuffledSampler` 是 study 级洗牌、卷内保持原序
-        （dataset.py 那句「记录与嵌入只读一次」），SFT/align 臂实测同样 90.9%。所以记下
+        （dataset.py 那句「记录与嵌入只读一次」），SFT/align 配置实测同样 90.9%。所以记下
         processed 产物能把整卷 eval 的 `_process` 调用从 56825 压到 5080。
         `GroupStratifiedSampler`（RACD/GRPO）按器官组重排、打散了卷内连续性，实测只有
         40.8% —— 收益按采样器而异，不是统一的 11×。
 
-        🔴 只在 off 口径（`crop=None`）挂这层：裁剪臂的 `_process` 吃的是**按题算出来的
+        🔴 只在 off 口径（`crop=None`）挂这层：裁剪配置的 `_process` 吃的是**按题算出来的
         层子集**，同卷不同题产物不同，key 撞了就是错的数。`_pixels_crop` 不走这里。
         🔴 返回的是**同一个张量对象**，同卷多行共享。当前下游只读：collate 的
         `torch.cat`（dataset.py）与 `model._native_embeds` 前的 `.to(x.device, x.dtype)`
@@ -433,7 +432,7 @@ class SliceFrontend:
         `TypeError: argument of type 'NoneType' is not iterable`）。我们不扩 —— 序列里的
         占位符由 `pack.build_example` 手工拼（这些特殊 id 过 tokenizer 往返会被丢，见
         pack.py 的 🔴 段）。像素与 grid 这两样，`image_processor` 给的和 `proc` 给的是
-        同一个函数（`analysis/smoke_q35_b.py` 里拿 processor 的规范展开对拍过占位数）。
+        同一个函数（拿 processor 的规范展开对拍过占位数）。
         """
         a = np.asarray(slices)
         imgs = [Image.fromarray(a[i]).convert('RGB') for i in range(a.shape[0])]

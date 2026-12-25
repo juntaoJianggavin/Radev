@@ -82,13 +82,13 @@ elif [ -n "$TRAIN_JSON" ] && [ -z "$DATA_TAG" ]; then
 fi
 
 if [ "$SLICES" -lt 1 ] && [ "$GO" = "1" ] && [ "$STAGE" != "measure" ]; then
-  log "🔴 SLICES=0：这一臂不排任何图像插槽，原生通路整个关掉。它是**对照臂**（B 支涨的"
-  log "   分数要能归因到切片，否则就是换了宿主），不是 B 支本身。产物目录带 -s0 后缀，"
-  log "   别和 s$SLICES 那几臂混着读。"
+  log "🔴 SLICES=0：这个配置不排任何图像插槽，原生通路整个关掉。它是**对照配置**（原生多模态通路涨的"
+  log "   分数要能归因到切片，否则就是换了宿主），不是切片通路本身。产物目录带 -s0 后缀，"
+  log "   别和 s$SLICES 那几个配置混着读。"
 fi
 if [ "$SLICES" -ne 32 ] && [ "$SLICES" -gt 0 ] && [ "$GO" = "1" ] && [ "$STAGE" != "measure" ]; then
-  log "⚠️ SLICES=$SLICES ≠ 32：这一臂是切片预算消融，题面里的「32 axial CT slices」"
-  log "   会在装载时改写成无数量版本（训练与评估同一条路）；读数不与 s32 臂直接比"
+  log "⚠️ SLICES=$SLICES ≠ 32：这个配置是切片预算消融，题面里的「32 axial CT slices」"
+  log "   会在装载时改写成无数量版本（训练与评估同一条路）；读数不与 32 层基线直接比"
   log "   （目录已按 -s$SLICES 分开）。"
 fi
 if [ "$RESUME" = "1" ]; then
@@ -97,7 +97,7 @@ if [ "$RESUME" = "1" ]; then
     exit 1
   fi
   if [ "${LIMIT_FULL:-0}" -le 0 ]; then
-    log "FATAL: RESUME=1 需要 LIMIT_FULL=<该臂原定总步数>（0 会把整个 epoch 再跑一遍）"
+    log "FATAL: RESUME=1 需要 LIMIT_FULL=<该配置原定总步数>（0 会把整个 epoch 再跑一遍）"
     exit 1
   fi
 fi
@@ -115,7 +115,7 @@ if [ "$PURE2D" = "1" ]; then
     log "FATAL: PURE2D=1 要 ORGAN_SLOTS=off —— 纯 2D 序列里没有器官槽"; exit 1
   fi
   if [ "$ORGAN_CROP" != "off" ]; then
-    log "FATAL: PURE2D=1 与 ORGAN_CROP=$ORGAN_CROP 不合 —— 裁剪臂读 3D 定位列"; exit 1
+    log "FATAL: PURE2D=1 与 ORGAN_CROP=$ORGAN_CROP 不合 —— 裁剪配置读 3D 定位列"; exit 1
   fi
   if [ "$STAGE" = "align" ] || [ "$STAGE" = "both" ]; then
     log "FATAL: PURE2D=1 是直接全参微调（STAGE=full），没有对齐段；projector 已冻，"
@@ -131,12 +131,12 @@ if [ "$FUSE" = "1" ] && [ "$SLICES" -lt 1 ]; then
   exit 1
 fi
 if [ "$ORGAN_CROP" != "off" ] && [ "$SLICES" -lt 1 ]; then
-  log "FATAL: ORGAN_CROP=$ORGAN_CROP 但 SLICES=0 —— 裁剪臂无切片流（无物可裁）"
+  log "FATAL: ORGAN_CROP=$ORGAN_CROP 但 SLICES=0 —— 裁剪配置无切片流（无物可裁）"
   exit 1
 fi
 if [ "$ORGAN_SLOTS" = "off" ] && [ "$FUSE" != "1" ] && [ "$PURE2D" != "1" ]; then
   log "FATAL: ORGAN_SLOTS=off 必须配 FUSE=1 —— 器官槽关掉后 3D 只以融合 K/V 身份进入，"
-  log "       两个都不开 = 纯 2D 宿主基线（那是另一条臂，用 PURE2D=1），对齐段也会空转"
+  log "       两个都不开 = 纯 2D 宿主基线（那是另一个配置，用 PURE2D=1），对齐段也会空转"
   exit 1
 fi
 if [ "$ORGAN_SLOTS" = "off" ] && [ "$SLICES" -lt 1 ]; then
@@ -145,9 +145,9 @@ if [ "$ORGAN_SLOTS" = "off" ] && [ "$SLICES" -lt 1 ]; then
 fi
 if [ "$FUSION_POOL" != "0" ]; then
   if [ "$FUSE" = "1" ]; then
-    log "   池化臂=两跳（FUSE=1：切片先读器官，器官 query 再池化融合后的切片 token）"
+    log "   池化配置=两跳（FUSE=1：切片先读器官，器官 query 再池化融合后的切片 token）"
   else
-    log "   池化臂=单跳（FUSE=0：器官 query 直接池化原生塔输出，2D 侧无器官条件化）"
+    log "   池化配置=单跳（FUSE=0：器官 query 直接池化原生塔输出，2D 侧无器官条件化）"
   fi
   if [ "$SLICES" -lt 1 ]; then
     log "FATAL: FUSION_POOL=$FUSION_POOL 但 SLICES=0 —— 池化的输入是切片 token"
@@ -195,12 +195,12 @@ fi
 
 if [ "$EVIDENCE_NOBOX" = "1" ] && [ "$ORGAN_EVIDENCE" != "1" ]; then
   log "FATAL: EVIDENCE_NOBOX=1 要 ORGAN_EVIDENCE=1 —— 它放宽的是证据 token 的 K/V 取材，"
-  log "       没有证据臂就没有可放宽的东西（无几何归属的器官池化是 FUSION_POOL，另一条臂）"
+  log "       没有证据分支就没有可放宽的东西（无几何归属的器官池化是 FUSION_POOL，另一个配置）"
   exit 1
 fi
 if [ "$ORGAN_EVIDENCE" = "1" ]; then
   if [ "$FUSE" = "1" ]; then
-    log "FATAL: ORGAN_EVIDENCE=1 与 FUSE=1 不合 —— 两条臂都改器官段与切片段的耦合方式"
+    log "FATAL: ORGAN_EVIDENCE=1 与 FUSE=1 不合 —— 两个配置都改器官段与切片段的耦合方式"
     exit 1
   fi
   if [ "$FUSION_POOL" != "0" ]; then
@@ -208,7 +208,7 @@ if [ "$ORGAN_EVIDENCE" = "1" ]; then
     exit 1
   fi
   if [ "$ORGAN2D" = "1" ]; then
-    log "FATAL: ORGAN_EVIDENCE=1 与 ORGAN2D=1 不合 —— 两条臂都改器官段的序列/嵌入结构"
+    log "FATAL: ORGAN_EVIDENCE=1 与 ORGAN2D=1 不合 —— 两个配置都改器官段的序列/嵌入结构"
     exit 1
   fi
   if [ "$ORGAN_CROP" = "bbox" ]; then
@@ -252,17 +252,17 @@ case "$ORGAN_INDEX" in
 esac
 case "$VIS_TOKENS" in
   all|organs|whole) ;;
-  *) log "FATAL: VIS_TOKENS 只能是 all / organs（A4）/ whole（A3）（收到 $VIS_TOKENS）"; exit 2 ;;
+  *) log "FATAL: VIS_TOKENS 只能是 all / organs / whole（收到 $VIS_TOKENS）"; exit 2 ;;
 esac
 case "$SLOT_PERM" in
   ''|*[!0-9]*) log "FATAL: SLOT_PERM 要一个非负整数种子（收到 $SLOT_PERM）"; exit 2 ;;
 esac
 if { [ "$ORGAN_INDEX" = "off" ] && [ "$SLOT_PERM" = "0" ]; } \
    || { [ "$ORGAN_INDEX" = "on" ] && [ "$SLOT_PERM" != "0" ]; }; then
-  log "FATAL: A1 只带了一半（ORGAN_INDEX=$ORGAN_INDEX SLOT_PERM=$SLOT_PERM）。"
+  log "FATAL: 去解剖索引消融只带了一半（ORGAN_INDEX=$ORGAN_INDEX SLOT_PERM=$SLOT_PERM）。"
   log "       撤身份嵌入而行序固定 ⇒「第 20 槽是肝」这件事仍由位置携带，什么也没撤；"
   log "       只打乱行序而留着身份嵌入 ⇒ 身份跟着位置走，那是另一条主张。"
-  log "       两半都要：ORGAN_INDEX=off SLOT_PERM=<非 0 种子>（对照臂 = on + 0）。"
+  log "       两半都要：ORGAN_INDEX=off SLOT_PERM=<非 0 种子>（对照配置 = on + 0）。"
   exit 1
 fi
 
@@ -282,12 +282,12 @@ if [ -n "$TRAIN_JSON" ]; then
   log "  eval  $EVAL_JSON  $(stat -Lc '%y' "$EVAL_JSON" | cut -d. -f1)"
   log "  训练=user 题面 + assistant 裸符号/Answer 段（combined 候选损失；ce 为 token CE）；评估=逐候选 NLL（score_exact）"
 else
-  log "数据面=内部题面：与 test 导出题面不是同一串 token，产物不许与 -json 臂混读"
+  log "数据面=内部题面：与 test 导出题面不是同一串 token，产物不许与 -json 配置混读"
 fi
 
 for s in $SIZES; do
   d="$LLM_ROOT/Qwen3.5-$s"
-  [ -f "$d/config.json" ] || { log "FATAL: 缺 $d/config.json（Qwen3.5 梯子没下全：#105 的下载件）"; exit 1; }
+  [ -f "$d/config.json" ] || { log "FATAL: 缺 $d/config.json（Qwen3.5 梯子没下全）"; exit 1; }
   "$PY" - "$d" <<'PYEOF' || exit 1
 import json, sys
 cfg = json.load(open(sys.argv[1] + '/config.json'))
@@ -318,7 +318,7 @@ elif [ "$FEATS" = "live" ]; then
 elif [ "$FEATS" = "zeros" ] && [ "$TINY" = "1" ]; then
   log "FEATS=zeros 且 TINY=1：自检模式，指标一律不许外引"
 elif [ "$FEATS" = "none" ] && [ "$PURE2D" = "1" ]; then
-  log "RADAR 通路 feats=none：纯 2D 臂不读任何 3D 特征（无缓存、无前端）"
+  log "RADAR 通路 feats=none：纯 2D 配置不读任何 3D 特征（无缓存、无前端）"
 else
   log "FATAL: FEATS=$FEATS —— 只接受 cache / live（zeros 只在 TINY=1 自检里允许；"
   log "       none 只配 PURE2D=1）"; exit 1
@@ -463,7 +463,7 @@ run_one() {
   mapfile -t common_args < <(common "$s")
 
   if [ "$STAGE" = "measure" ]; then
-    log "=== 计时：B 支 $M_STEPS 步（bs $BS，slices $SLICES，ngpu $NGPU），不产成绩，只看墙钟"
+    log "=== 计时：切片通路 $M_STEPS 步（bs $BS，slices $SLICES，ngpu $NGPU），不产成绩，只看墙钟"
     if [ "$GO" = "1" ]; then
       local t0=$(date +%s)
       _launch_train "${common_args[@]}" --lr "$LR" --epochs 1 --limit "$M_STEPS" \

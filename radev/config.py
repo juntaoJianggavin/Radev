@@ -1,6 +1,6 @@
 """唯一配置点：数据源路径、版本常量、stage 0 的期望口径、阈值。
 
-所有 EXPECT_* 常量都是实测值（见 Jev/docs/数据处理计划.md §14 的复现命令）。
+所有 EXPECT_* 常量都是源数据实测值。
 stage 0 加载后逐一断言，不符即中止 —— 上游文件被换过而我们不知道，是最危险的静默错误。
 """
 import os
@@ -19,18 +19,9 @@ def image_path(sid, vol=None):
         return vol if os.path.isabs(vol) else os.path.join(DATA, vol)
     sub = 'ood' if sid.startswith('ood_') else IMAGE_DIR
     return os.path.join(DATA, sub, f'{sid}.nii.gz')
-OUT = os.environ.get('JEV_OUT') or os.path.join(ROOT, 'out_v3')
+OUT = os.environ.get('RADEV_OUT') or os.path.join(ROOT, 'work')
 if not os.path.isabs(OUT):
     OUT = os.path.join(ROOT, OUT)
-AUDIT = os.path.join(OUT, 'audit')
-STAGING = os.path.join(OUT, 'staging')
-
-BASELINE_V2 = os.path.join(ROOT, 'out', 'baseline_v2.jsonl')
-
-NEWQ = os.path.join(ROOT, 'out_newq')
-
-REVIEW = os.path.join(ROOT, 'out_review')
-REVIEW_DEFAULT = REVIEW
 
 LABELER = 'rule_v4'
 SCHEMA_VERSION = '2.0'

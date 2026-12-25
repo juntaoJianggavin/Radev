@@ -1,10 +1,10 @@
 """视觉前端 —— 冻结的 RADAR/RADAR+ 塔在训练进程里按需出特征（「不预提取」那条路）。
 
-为什么要有这个模块（2026-10-12 的决定：「不用预先提取了，冻结视觉 encoder，作为一个 vlm 来跑」）：
+为什么要有这个模块（口径：不预先提取，冻结视觉 encoder，作为一个 VLM 来跑）：
 stage 1 那条独立预提取流水线（`cache.py`）先把 25,484 例编码成 npz，训练只读盘。现算把
 **同样的 FLOPs 挪进训练循环**，所以这里必须把代价说清楚并管住：
 
-    实测（out_radar_emb/logs/shard_*.log，4 片各 17.3 h）：0.10 例/s ≈ 9.8 s/例，
+    实测（4 片各 17.3 h）：0.10 例/s ≈ 9.8 s/例，
     其中滑窗只有 4.25 窗/例（GPU ~2 s），其余 ~8 s 是 nii.gz 解码 + trilinear resize。
     ⇒ 单卡一个 epoch 现算 ≈ 15,306 × 9.8 s ≈ 42 h；重启/下一轮从头再来。
 
@@ -17,7 +17,7 @@ stage 1 那条独立预提取流水线（`cache.py`）先把 25,484 例编码成
 可以直接当第 2 级用，radar_ft 这支则边训边长出来。
 
 三条不许含糊的点：
-1. **编码器身份仍由 `radar_encoder.ENCODER_IDENTITIES` 声明**（a17）：这里只接
+1. **编码器身份仍由 `radar_encoder.ENCODER_IDENTITIES` 声明**：这里只接
    `identity`，不认路径的形状。`radar_ft` 见过 the source CT training cohort（≈ 我们的 train+val），
    它的特征列可用、它的逐例概率不能当第三方佐证。
 2. **本模块只在主进程用**（`num_workers=0`）：塔在 CUDA 上，DataLoader 的 worker 是 fork
@@ -61,7 +61,7 @@ def read_npz_rows(p: str, *, want_whole: bool, who: str = 'cache') -> tuple[np.n
         feats, has = z['feats'], z['has_feat']
         if feats.shape != (N_ROWS_ORGANS, 256) or has.shape != (N_ROWS_ORGANS,):
             raise RuntimeError(f'{p} 的形状 {feats.shape}/{has.shape} 与身份 {who} '
-                               '的列语义不符（a15）')
+                               '的列语义不符（身份不符）')
         feats = feats.astype(np.float16)
         has = has.astype(bool)
         if not want_whole:
@@ -80,7 +80,7 @@ def read_npz_box(p: str) -> np.ndarray | None:
 
     缺列是可预期状态（pretrain 老缓存没这一列、不重刷），所以 None 不是错误；但列在
     而形状/类型不对 = 有东西写坏了，当场报错。None 的下游语义：dataset 侧 crop=None，
-    逐题回退 off 臂口径并计数（见 slice_stats.json）。
+    逐题回退 off 配置口径并计数（见 slice_stats.json）。
     """
     with np.load(p) as z:
         if 'organ_box' not in z.files:
@@ -95,8 +95,8 @@ def read_npz_box(p: str) -> np.ndarray | None:
 def read_npz_zprof(p: str) -> np.ndarray | None:
     """npz -> organ_zprof int32[36,D]（逐层器官体素计数），缺列 → None。
 
-    缺列是老缓存（本列 2026-10-19 才加）的可预期状态；列在而形状/类型不对 = 写坏了。
-    None 的下游语义：mask 选层臂逐题回退 z 口径（bbox 的 z 范围、平面全幅），
+    缺列是老缓存（后加的列）的可预期状态；列在而形状/类型不对 = 写坏了。
+    None 的下游语义：mask 选层配置逐题回退 z 口径（bbox 的 z 范围、平面全幅），
     dataset 侧计 mask_noprof。
     """
     with np.load(p) as z:
@@ -115,12 +115,12 @@ def save_npz(dst: str, res: dict, geom: dict | None = None) -> None:
     res 键：organ_feats / organ_sizes / probs / sag_voxels / n_windows / stitched_mask /
     whole_feat(可缺)
 
-    `geom`（A2 用）：把**几何四列**换成从别处搬来的现成列 ——
+    `geom`（去滑窗形态用）：把**几何四列**换成从别处搬来的现成列 ——
     `{'organ_box': int16[36,6], 'organ_zprof': int32[36,D], 'sizes': int32[36],
     'sag_voxels': float}`。缺哪个键就用 res 现算的那个（不默认补 0/-1）。
     为什么要有这个口子：`organ_box`/`organ_zprof` 的坐标系必须与**切片缓存**那一卷
     一致（`slice_frontend.py:10`：切片取自 `load_and_prepare` 的非零区 crop + pad），
-    而 A2 的 mask 来自 `load_and_prepare_whole` 定形的另一卷。特征要新的，几何不能新
+    而去滑窗形态的 mask 来自 `load_and_prepare_whole` 定形的另一卷。特征要新的，几何不能新
     —— 否则证据 token 拿别人的 box 框自己的层，形状合法、读数全假。
     """
     n = RE.N_ORGANS
@@ -186,7 +186,7 @@ def encode_study(model: torch.nn.Module, img_path: str, device: str, *,
                  text_emb: dict | None = None, infer_form: str = 'window') -> dict:
     """一例 -> res（`save_npz` 的入参形状）。概率一律不算，除非显式给了文本嵌入。
 
-    `infer_form`（A2）：`window` = 上游官方口径（非零区 crop + 滑窗），`nowin` = 只用
+    `infer_form`（去滑窗形态）：`window` = 上游官方口径（非零区 crop + 滑窗），`nowin` = 只用
     权重不用它的推理形式（整图支路那卷定形输入，单次前向，逐器官池化）。两者产的 res
     同构，但**不是同一个函数**，所以形态由编码器身份带进来（`RE.infer_form_of`），
     不是由调用方随手选。
@@ -259,7 +259,7 @@ class VisualFrontend:
         if self.probs:
             if self.ident['text_lang'] != 'zh':
                 raise ValueError(f'身份 {identity} 的文本塔是 {self.ident["text_lang"]}，'
-                                 '而现算概率目前只有中文嵌入（#60 之前不许开 --probs）')
+                                 '而现算概率目前只有中文嵌入（补齐之前不许开 --probs）')
             p = text_emb_path or os.path.join(
                 os.environ.get('RADAR_CKPT_ROOT') or os.path.join(config.ROOT, 'radar_ckpt'),
                 'infer_text_embedding.pt')

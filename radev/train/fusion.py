@@ -1,14 +1,13 @@
-"""B 支跨编码器融合：切片 token（Q）× RADAR 器官向量（K/V）的单点交叉注意力。
+"""跨编码器融合：切片 token（Q）× RADAR 器官向量（K/V）的单点交叉注意力。
 
 移植自 ClinFusion 的 CaSL/⊗3D 核心机制（`custom_model/modeling_multi_enc_qwen3_vl.py`
 的 wrapper 级后处理：MHA + 残差加 + FFN）；砍掉它的 deepstack 多层重跑、局部 k×k
-unfold 窗、随机残差正则与多专家级联 —— 我们只有一对编码器，37 个键也不需要窗口
-（取舍清单见 `模型架构与训练计划.md` §9）。
+unfold 窗、随机残差正则与多专家级联 —— 我们只有一对编码器，37 个键也不需要窗口。
 
-三条实现约定，每条都有测试盯着（`analysis/smoke_q35_b.py` [7]）：
+三条实现约定，每条都有测试盯着：
 
 1. **零初始化 ⇒ 初始恒等**。`attn.out_proj` 与 `ffn` 末层的 weight/bias 全 0：
-   初始时 `h = x + 0 + 0`（fp32 下逐位相等）。FUSE=1 与 FUSE=0 两条消融臂从同一
+   初始时 `h = x + 0 + 0`（fp32 下逐位相等）。FUSE=1 与 FUSE=0 两条消融配置从同一
    函数出发，对照里不掺初始化噪声。
 2. **逐样本调用**（model 侧按行拆）。一个 batch 里各题的器官向量不同，绝不能跨题
    互查 —— 这是形状上最容易错、错了还不报错的地方。B 很小且只有 37 个键，
@@ -30,7 +29,7 @@ def organ2d_agg(ie: torch.Tensor, tower_rows: list, grid: torch.Tensor,
     """切片视觉塔输出 -> 每器官一格的 2D 聚合 `[n_tok, D]`（含整图槽）。
 
     归属规则（全部确定性、零学习参数 —— 与 `--fusion-pool` 的学习式注意力池化相对立，
-    那条臂实测 AUC≈0.5；这里器官身份来自 `organ_box` 的空间归属，不来自 query 学习）：
+    那条配置实测 AUC≈0.5；这里器官身份来自 `organ_box` 的空间归属，不来自 query 学习）：
 
     * merged cell `(r, c)` 的中心映回原始切片坐标：
       `y = (r+0.5)·merge·w0/h_patch`、`x = (c+0.5)·merge·h0/w_patch`
@@ -95,7 +94,7 @@ def organ2d_agg(ie: torch.Tensor, tower_rows: list, grid: torch.Tensor,
 class Organ2DResidual(nn.Module):
     """`--organ2d`：projector 器官嵌入 + α·proj(逐器官 2D 聚合) 的门控残差。
 
-    与池化臂（`SliceOrganPool`）的三点对立，每点都来自那条臂的实测失败（AUC 0.49）：
+    与池化配置（`SliceOrganPool`）的三点对立，每点都来自那条配置的实测失败（AUC 0.49）：
     ① 归属是**几何的**（organ_box 空间判定），不是学习式注意力 —— 器官身份不靠学；
     ② 聚合输出**不进序列**（序列保持 direct3d 的 37 槽不变），只作器官嵌入的残差
     修正 —— 2D 只能加分不能顶替；
@@ -146,7 +145,7 @@ class OrganRoute(nn.Module):
        的不对称是有意的 —— 非绑定槽只被轻微下调，保住上下文。
     ③ **整图中性**：只缩放前 n_organs 个器官槽，第 37 整图槽（若有）scale 恒 1 ——
        它是全局摘要，不是「又一个 competing 器官」，不该被逐题门控下调。
-    与 direct3d/fuse/organ2d/evidence/pool 全正交：各臂改的是槽的**值**怎么算，
+    与 direct3d/fuse/organ2d/evidence/pool 全正交：各配置改的是槽的**值**怎么算，
     路由在其后（`model._embed` 的 scatter 之前）统一缩放。只有 1 个标量参数 gamma。
     """
 
@@ -158,7 +157,7 @@ class OrganRoute(nn.Module):
         self.gamma = nn.Parameter(torch.zeros(()))
 
     def forward(self, v: torch.Tensor, route_mask: torch.Tensor) -> torch.Tensor:
-        """`v [B,n_tok,D]`（projector/各臂汇合后的器官槽值）；`route_mask [B,n_tok]`
+        """`v [B,n_tok,D]`（projector/各配置汇合后的器官槽值）；`route_mask [B,n_tok]`
         bool（绑定器官槽 True，只有前 n_organs 槽可能 True）。返回同形状。"""
         if route_mask is None:
             return v
@@ -195,9 +194,9 @@ class OrganRouteVisual(nn.Module):
     * `proj[k] · v_k`：这个器官**当前这张图**的视觉特征 —— 同一器官在不同图上可以
       拿到不同权重（例如某图肝槽特征很弱/很噪，就把它的门控压下去）。
     `bias` 全相等且 `proj=0` 时严格退化为标量版 OrganRoute，所以它是标量版的严格
-    超集，不是另一条无关的臂；step 0 两者与不开路由都逐位相等。
+    超集，不是另一条无关的配置；step 0 两者与不开路由都逐位相等。
 
-    与 direct3d/fuse/organ2d/evidence/pool 全正交（作用在 `_embed` 里各臂汇合后的
+    与 direct3d/fuse/organ2d/evidence/pool 全正交（作用在 `_embed` 里各配置汇合后的
     器官槽值上），不增删 token，整图第 37 槽仍中性。
     """
 
@@ -374,7 +373,7 @@ def organ_region_mask(grid_rows: torch.Tensor, slice_z_b: torch.Tensor,
         raise ValueError('organ_region_mask 假定同尺寸切片（off/z 口径保证）')
     t, h_p, w_p = (int(v) for v in grid_rows[0])
     if t != 1:
-        raise ValueError(f'切片 grid t={t} != 1 —— 证据臂只认单帧图')
+        raise ValueError(f'切片 grid t={t} != 1 —— 证据分支只认单帧图')
     rows, cols = h_p // merge, w_p // merge
     n_img = int(slice_z_b.shape[0])
     n_cells = rows * cols
@@ -394,9 +393,9 @@ class OrganEvidence(nn.Module):
     """`--organ-evidence`：题绑定器官的 box 区域切片 token -> 一个证据 token。
 
     Q=该器官的 projector 嵌入，K/V=落在它 box 里的切片 token（`organ_region_mask`
-    的几何归属 —— 身份来自几何不来自学习，避开池化臂 AUC≈0.5 的死因）；输出
+    的几何归属 —— 身份来自几何不来自学习，避开池化配置 AUC≈0.5 的死因）；输出
     `q + out(Attn(q, region))`，`out` 零初始化 ⇒ **初始 token = 器官向量本身**
-    （信息量为零的起点：拼接臂没有残差臂的逐位恒等，这是它最强的等价纪律）。
+    （信息量为零的起点：拼接配置没有残差配置的逐位恒等，这是它最强的等价纪律）。
     区域为空（切片没盖到 z 范围 / 平面盒在图外 / box 缺列）→ 直接返回 q，不造假证据。
     fp32 算、调用方 cast 回 LLM dtype（与 projector 同一条惯例）。
     """
@@ -415,7 +414,7 @@ class OrganEvidence(nn.Module):
         """q `[D]`（该器官的 projector 嵌入）；kv `[m, D]`（区域 token，m 可为 0）。
         返回 `[D]`。按 attention 权重的 dtype 算 —— 训练在 autocast 下 q/kv 是 bf16，
         eval 不走 autocast、kv 仍是 bf16 而权重是 fp32；不在这里对齐就会
-        `mat1 and mat2 must have the same dtype`（2026-11-02 2B oev eval 实测）。"""
+        `mat1 and mat2 must have the same dtype`（实测）。"""
         if kv.shape[0] == 0:
             return q
         w = self.attn.in_proj_weight
@@ -502,7 +501,7 @@ class SliceOrganPool(nn.Module):
     一一对应，序列结构是「36 摘要 + 36/37 器官槽」。
 
     与 `SliceOrganFusion` 的分工：那边是**切片读器官**（把器官先验注进每个切片 token，Q=切片），
-    这边是**器官读切片**（每个器官从全部切片里取证据，Q=器官）。两者可以串联（本臂就是
+    这边是**器官读切片**（每个器官从全部切片里取证据，Q=器官）。两者可以串联（本配置就是
     FUSE=1 + POOL=N），也可以只用池化；池化本身不要求融合先跑。
 
     Query 直接取 `OrganProjector` 输出的**前 n_tok 行**（器官槽，不含整图槽）：
@@ -512,7 +511,7 @@ class SliceOrganPool(nn.Module):
     * 不另学一套 query 投影会少一组随机初始化，但也少了「摘要与器官槽解耦」的自由度 ——
       这是有意的取舍：我们要的是把器官证据送进 LLM，不是再造一个自由记忆槽。
 
-    与融合臂的零初始化约定相反，这里**不**零初始化 `out_proj/ffn`：池化的输出不是残差
+    与融合配置的零初始化约定相反，这里**不**零初始化 `out_proj/ffn`：池化的输出不是残差
     恒等（没有「输入即输出」可保），零初始化会让 q/k/v 在第一步拿不到梯度（梯度要穿过
     out_proj 的 0 权重），等于池化永远学不动。初始态是「器官嵌入 + 切片平均」——注意力
     均匀时正是这个语义，梯度从一开始就能分流。

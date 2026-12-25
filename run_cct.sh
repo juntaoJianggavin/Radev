@@ -65,7 +65,7 @@ log() { printf '[racd] %s\n' "$*" >&2; }
 [ -n "$SRC_CK" ] || { log "FATAL: SRC_CK 空"; exit 1; }
 if [ "$GO" = "1" ] && [ ! -f "$SRC_CK" ]; then
   log "FATAL: 基座 ckpt 不在：$SRC_CK"
-  log "       换 SRC=<run 目录> 或 SRC_CK=<ckpt 路径>；先确认那一臂真跑完了"
+  log "       换 SRC=<run 目录> 或 SRC_CK=<ckpt 路径>；先确认那个配置真跑完了"
   exit 1
 fi
 [ -f "$TRAIN_JSON" ] || { log "FATAL: 缺 --train-json $TRAIN_JSON"; exit 1; }
@@ -83,9 +83,9 @@ if [ "$BLIND" = "1" ]; then
     exit 1
   fi
   if [ "$MASK_WHOLE" != "1" ]; then
-    log "FATAL: BLIND=1 要 MASK_WHOLE=1 —— 这条臂序列里有第 37 个整图槽（oev s32 基座），"
+    log "FATAL: BLIND=1 要 MASK_WHOLE=1 —— 这个配置序列里有第 37 个整图槽（器官证据 + 32 层基座），"
     log "       不遮它的话盲视图仍带 whole_feat ⇒ c_full − c_blind 量到的是**泄漏**，不是语言先验。"
-    log "       那正是把 racd1 的 gate_frac 从 0.0431 压到 0.0194、让 λ_corr 空转的同一条通路（#191）。"
+    log "       那正是把 racd1 的 gate_frac 从 0.0431 压到 0.0194、让 λ_corr 空转的同一条通路。"
     exit 1
   fi
 fi
@@ -93,7 +93,7 @@ _lbnz=$(awk -v x="$LAM_BLIND" 'BEGIN{printf "%d", (x+0 > 0)}')
 _mbng=$(awk -v x="$M_BLIND" 'BEGIN{printf "%d", (x+0 < 0)}')
 if [ "$BLIND" != "1" ] && [ "$_lbnz" = "1" ]; then
   log "FATAL: LAM_BLIND=$LAM_BLIND >0 但 BLIND=0 ⇒ 批次里一个 blind 槽都没有，这一项恒 0。"
-  log "       那是一条「什么也没训」的废臂（前向不报错、曲线照样出），与 λ_corr=0 的 GRPO 臂同类。"
+  log "       那是一条「什么也没训」的废配置（前向不报错、曲线照样出），与 λ_corr=0 的 GRPO 配置同类。"
   exit 1
 fi
 if [ "$_mbng" = "1" ]; then
@@ -140,11 +140,11 @@ if [ "$BLIND" = "1" ] && [ -n "$_tag_set" ] && [ "$_bl_mark" = 0 ]; then
   log "  每步多 1/3 行前向、CE 行集多一个被摘掉的盲槽。与 VIEWS=3 的 run 混在一个目录里就分不开了。"
 fi
 if [ "$MASK_WHOLE" = "1" ] && [ -n "$_tag_set" ] && [ "$_mw_mark" = 0 ]; then
-  log "⚠ 自定 TAG=$TAG 里没有 mw 标记，但 MASK_WHOLE=1 换的是反事实的**定义**（新臂）。"
+  log "⚠ 自定 TAG=$TAG 里没有 mw 标记，但 MASK_WHOLE=1 换的是反事实的**定义**（新配置）。"
   log "  产物会写进 $OUT —— 若那儿已经存过 MASK_WHOLE=0 的东西，两种口径就混在一个目录里了。"
 fi
 if [ "$TASK_VIEWS" != "all" ] && [ -n "$_tag_set" ] && [ "$_tv_mark" = 0 ]; then
-  log "⚠ 自定 TAG=$TAG 里没有 tv 标记，但 TASK_VIEWS=$TASK_VIEWS 换的是答案监督的**行集**（新臂）。"
+  log "⚠ 自定 TAG=$TAG 里没有 tv 标记，但 TASK_VIEWS=$TASK_VIEWS 换的是答案监督的**行集**（新配置）。"
   log "  产物会写进 $OUT —— 与 all 口径的 run 混在一个目录里就分不开是谁的数了。"
 fi
 
@@ -161,30 +161,30 @@ _launch() {
 _eval_dev() { if [ "$NGPU" -gt 1 ]; then echo "${GPUS%%,*}"; else echo "$CUDA_DEV"; fi; }
 
 mkdir -p "$OUT/logs"
-log "CCT 阶段 1 · 盲视图臂（run_cct.sh）：基座 $SRC_CK"
+log "CCT 阶段 1 · 盲视图配置（run_cct.sh）：基座 $SRC_CK"
 log "  out=$OUT ngpu=$NGPU steps=$LIMIT M=$VIEWS bs=$BS accum=$ACCUM lr=$LR"
-log "  OMP_NUM_THREADS=$OMP_NUM_THREADS slice_proc_lru=$SLICE_PROC_LRU（提速口径，数值逐位不变：见 analysis/check_proc*_*.py）"
+log "  OMP_NUM_THREADS=$OMP_NUM_THREADS slice_proc_lru=$SLICE_PROC_LRU（提速口径，数值逐位不变）"
 log "  λ_rank=$LAM_RANK λ_null=$LAM_NULL m_rank=$M_RANK m_null=$M_NULL"
 if [ "$MASK_WHOLE" = "1" ]; then
   log "  反事实：槽1 = 屏蔽绑定器官槽 **+ 整图全局槽**（whole_feat 是泄漏通路；TAG 带 -mw1）"
 else
-  log "  反事实：槽1 = 只屏蔽绑定器官槽（整图槽豁免 = 已跑两条臂的口径；本臂实测 gate_frac 0.043→0.019）"
+  log "  反事实：槽1 = 只屏蔽绑定器官槽（整图槽豁免 = 已跑两个配置的口径；本配置实测 gate_frac 0.043→0.019）"
 fi
 if [ "$BLIND" = "1" ]; then
   log "  🔴 盲视图：槽$((VIEWS - 1)) = 屏蔽**全部**在场槽（含整图槽）= 「只看题面不看图」那一端"
   log "     λ_blind=$LAM_BLIND m_blind=$M_BLIND（要求 c_full − c_blind ≥ m_blind，门控 = 盲掉真把答案打坏了）"
-  log "     c_full 在这一项里 **detach** ⇒ 对报数口径读的那个信心零直接梯度（不 detach 就是 13 条 GRPO 臂赔校准的方向）"
+  log "     c_full 在这一项里 **detach** ⇒ 对报数口径读的那个信心零直接梯度（不 detach 就是 13 条 GRPO 配置赔校准的方向）"
   log "     🔴 m_blind/λ_blind 是**暂定值**：先跑 STAGE=measure 拿六点 CDF bgap_lt_* 再定，改完换 TAG（-mb<新值>）"
 else
-  log "  盲视图：关（BLIND=0）⇒ 本副本退化成一条 VIEWS=$VIEWS 的普通 racd 臂"
+  log "  盲视图：关（BLIND=0）⇒ 本副本退化成一条 VIEWS=$VIEWS 的普通 racd 配置"
 fi
 log "  分层 tau=$TAU min_frac=$MIN_FRAC max_repeat=$MAX_REPEAT"
 if [ "$BLIND" = "1" ]; then
   log "  答案监督：盲视图槽**无条件退出 CE**（不看 TASK_VIEWS）⇒ task_keep ≈ $((VIEWS - 1))/$VIEWS"
-  log "            吃 CE 的那 $((VIEWS - 1)) 行 = full/target/distractor，与 VIEWS=3 的 armD **逐位同构**"
+  log "            吃 CE 的那 $((VIEWS - 1)) 行 = full/target/distractor，与 VIEWS=3 基线 **逐位同构**"
 fi
 if [ "$TASK_VIEWS" = "all" ]; then
-  log "  答案监督口径=$TASK_VIEWS：非盲槽全部吃 CE（armC/armD 的口径）"
+  log "  答案监督口径=$TASK_VIEWS：非盲槽全部吃 CE（既有基线的口径）"
 elif [ "$TASK_VIEWS" = "no_target" ]; then
   log "  答案监督：target_mask 行**退出 CE**，只由 rank 塑形（RAC/RLCD 原式）"
 else
@@ -195,7 +195,7 @@ log "  🔴 预注册：不划 val、不 early stop、不选 ckpt；收敛只看
 if [ "$STAGE" = "measure" ]; then
   log "=== 计时 $M_STEPS 步（M=$VIEWS 视图 ⇒ 每步 $((BS * VIEWS)) 行前向）+ 定标 m_blind"
   log "    🔴 这一段不只是计时：它是 m_blind/λ_blind 的**唯一**定标依据（d_blind 的分布从没落过盘），"
-  log "       也是 VIEWS=4 的**显存闸**（比 armD 多 1/3 行前向，会不会 OOM 在这 6 分钟里就知道）。"
+  log "       也是 VIEWS=4 的**显存闸**（比 VIEWS=3 基线多 1/3 行前向，会不会 OOM 在这 6 分钟里就知道）。"
   if [ "$GO" = "1" ]; then
     t0=$(date +%s)
     _launch "${ARM_ARGS[@]}" "${RACD_ARGS[@]}" --lr "$LR" --epochs 1 --limit "$M_STEPS" \
@@ -237,7 +237,7 @@ task, bl = g('task'), g('blind')
 if task is not None and bl is not None:
     share = lb * bl / (task + lb * bl + 1e-12)
     print(f'    [定标] task={task:.6f}  l_blind={bl:.6f}  λ_blind·l_blind 占 loss ≈ {share * 100:.2f}%')
-    print(f'           （armC 的 λ_rank·l_rank 只占 0.22% ⇒ 数值上是死的；目标 ~5%，<1% 或 >25% 都要改 λ_blind）')
+    print(f'           （既有基线的 λ_rank·l_rank 只占 0.22% ⇒ 数值上是死的；目标 ~5%，<1% 或 >25% 都要改 λ_blind）')
 print(f'    [定标] 其余：c_blind={g("c_blind")} q_blind={g("q_blind")} d_blind={g("d_blind")} '
       f'd_blind_gated={g("d_blind_gated")} gate_frac_blind={g("gate_frac_blind")}')
 print('    [定标] 🔴 判读规则（预先声明的两段式，改动只允许发生在这一个时点、改完换新 TAG）：')
@@ -246,12 +246,12 @@ print('              把 m_blind 放进平台里 = 干净地分开两群，这�
 print('           ② 没有平台就把 m_blind 内插到 F≈0.5；③ m_blind 必须留在 [0.05, 0.40]（>0.40 在 noul 上')
 print('              近乎不可满足 ⇒ 无条件罚，与 RAC λ_corr=0.4 那档 acc 塌到 0.589 同类风险）。')
 print('           ④ 若 F(0.05) 已经 >0.9 ⇒ 基座的信心压根不依赖证据在场，这本身就是**结论**，照实报，')
-print('              不许为了把臂跑起来而硬抬 m_blind。')
+print('              不许为了把配置跑起来而硬抬 m_blind。')
 PYEOF
     else
       log "  🔴 $OUT/measure/train_log.jsonl 不在 —— 20 步没跑完（八成是 OOM）；看 $OUT/logs/measure.log"
     fi
-    log "  🔴 OOM 的处置：VIEWS=4 比 armD 多 1/3 行前向。**不要**降 VIEWS（会破坏与 armD 的 CE 行集同构）；"
+    log "  🔴 OOM 的处置：VIEWS=4 比 VIEWS=3 基线多 1/3 行前向。**不要**降 VIEWS（会破坏与 VIEWS=3 基线的 CE 行集同构）；"
     log "     先确认 OMP_NUM_THREADS=1 在位，再考虑 ACCUM 16（同样 700 optimizer step，峰值显存不变、墙钟翻倍）。"
   else
     log "  DRY: train ${ARM_ARGS[*]} ${RACD_ARGS[*]} --lr $LR --epochs 1 --limit $M_STEPS" \

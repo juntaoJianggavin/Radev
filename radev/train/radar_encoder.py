@@ -16,12 +16,12 @@
   （visual_encoder.* / attention.* / vision_projs.* / query_tokens / temp，RADAR+ 另加
   `*_whole`），`load_state_dict(..., strict=True)` 能直接过。strict=False 是被禁止的 ——
   静默少加载就会静默对不上。
-* **必须声明编码器身份**（`ENCODER_IDENTITIES`，a17）：核对 basename + 全文件 sha256 +
+* **必须声明编码器身份**（`ENCODER_IDENTITIES`）：核对 basename + 全文件 sha256 +
   视觉张量数。两支的实质差别是数据，不是形状：`radar_ft` 的视觉塔在 the source CT training cohort
   （≈ 我们的 train+val）上被更新过 ⇒ 它的逐例概率不是第三方佐证、② 级地板变成
-  「在训练集上评估」，且发布 CSV 的逐位对拍锚点只属于 `pretrain`（C.43 ②③ 实测：
+  「在训练集上评估」，且发布 CSV 的逐位对拍锚点只属于 `pretrain`（实测：
   视觉侧 466/492 个张量被改动，BatchNorm 统计 112/112 全变）。
-  同一份权重还可以有第二种**推理形态**（`infer_form`，A2）—— 它改的是「怎么喂」，
+  同一份权重还可以有第二种**推理形态**（`infer_form`，去滑窗形态）—— 它改的是「怎么喂」，
   不改「喂什么权重」，所以那三件事对它们完全给不出区分，只能靠身份表里那一列。
 * 权重哈希与加载结果记录在 `from_pretrained()` 的返回里，调用方负责写进 run info。
 """
@@ -141,35 +141,35 @@ class RadarVisual(nn.Module):
     @classmethod
     def from_pretrained(cls, ckpt_path: str, identity: str | None = None,
                         device: str = 'cpu') -> tuple['RadarVisual', dict[str, Any]]:
-        """a17：`identity` 必填（除非路径恰好唯一命中某个已登记身份），核对三件事才放行。"""
+        """`identity` 必填（除非路径恰好唯一命中某个已登记身份），核对三件事才放行。"""
         ident_key = identity
         if ident_key is None:
             hits = [k for k, v in ENCODER_IDENTITIES.items()
                     if v['basename'] == os.path.basename(ckpt_path)]
             if len(hits) != 1:
                 raise ValueError(f'必须声明 --encoder：{os.path.basename(ckpt_path)} '
-                                 f'命中 {len(hits)} 个登记身份（a17）')
+                                 f'命中 {len(hits)} 个登记身份')
             ident_key = hits[0]
         if ident_key not in ENCODER_IDENTITIES:
             raise ValueError(f'未登记的编码器身份 {ident_key}；可选 '
                              f'{sorted(ENCODER_IDENTITIES)}')
         ident = ENCODER_IDENTITIES[ident_key]
         if cls.__name__ != ident['cls']:
-            raise ValueError(f'身份 {ident_key} 要用 {ident["cls"]}，拿到 {cls.__name__}（a17）')
+            raise ValueError(f'身份 {ident_key} 要用 {ident["cls"]}，拿到 {cls.__name__}（身份不符）')
         base = os.path.basename(ckpt_path)
         if base != ident['basename']:
             raise ValueError(f'编码器身份断言失败：声明 {ident_key} 应是 '
-                             f'{ident["basename"]}，拿到 {base}（a17）')
+                             f'{ident["basename"]}，拿到 {base}（身份不符）')
         sha = sha256_of(ckpt_path)
         if sha != ident['sha256']:
             raise ValueError(f'编码器哈希断言失败：{base} 的 sha256={sha} 与登记的 '
-                             f'{ident["sha256"]} 不符 —— 不是同一份权重（a17）')
+                             f'{ident["sha256"]} 不符 —— 不是同一份权重')
         ck = torch.load(ckpt_path, map_location='cpu', weights_only=False)
         sd = ck['model']
         keep = {k: v for k, v in sd.items() if k.split('.')[0] in ident['key_prefixes']}
         if len(keep) != ident['n_tensors']:
             raise ValueError(f'身份 {ident_key} 期望 {ident["n_tensors"]} 个视觉张量，'
-                             f'实取 {len(keep)}（a17）')
+                             f'实取 {len(keep)}（身份不符）')
         model = cls()
         missing, unexpected = model.load_state_dict(keep, strict=True)
         if missing or unexpected:
@@ -195,7 +195,7 @@ class RadarPlusVisual(RadarVisual):
     """RADAR+ 的两个分支都在，整图分支 = 一个 token 池化全部 patch（上游无滑窗那一路）。
 
     多出来的 3 个模块只在 radar_ft 里有权重（`checkpoint_radar_pretrain.pth` 的
-    `*_whole` 是 0 个张量，C.43 ② 实测），所以 pretrain 身份不许用本类加载 —— strict
+    `*_whole` 是 0 个张量，实测），所以 pretrain 身份不许用本类加载 —— strict
     加载会当场 missing，那正是我们想要的失败方式：静默用随机初始化的整图分支，
     下游拿到的是一列噪声而没有任何提示。
     """
@@ -395,7 +395,7 @@ def infer_volume(model: RadarVisual, image: torch.Tensor, test_items, text_feat_
     image: [1, C, D, W, H]（已预处理、已 padding）；单例时 batch=1。
     compute_organs: 要计算向量的器官名序列（cache 传全部 36 个）。默认 None =
         上游口径（只算 test_items 涉及的器官）。它只扩大 organ_feats 的**产出集合**，
-        不改任何数值路径 —— 对拍（parity_demo）走默认分支，逐位结论不受影响。
+        不改任何数值路径 —— 对拍走默认分支，逐位结论不受影响。
     -> dict：
         organ_feats   : {中文器官名: tensor[256]}（L2-normalized，CPU）
         organ_sizes   : {中文器官名: int}
@@ -505,7 +505,7 @@ def infer_volume(model: RadarVisual, image: torch.Tensor, test_items, text_feat_
 @torch.inference_mode()
 def forward_no_window(model: RadarVisual, image, compute_organs, text_feat_dict=None,
                       organ_logits=None):
-    """A2 的器官支路 —— `forward_window` 的**去滑窗**版本：单次前向，逐器官池化。
+    """去滑窗形态的器官支路 —— `forward_window` 的**去滑窗**版本：单次前向，逐器官池化。
 
     与 `forward_window` 逐处对照（差别的来源只有一个：这里 `image` 就是整卷，
     不是一个 ROI 窗口）：
@@ -515,14 +515,14 @@ def forward_no_window(model: RadarVisual, image, compute_organs, text_feat_dict=
       权重也是同一份（见 `ENCODER_IDENTITIES` 的 `radar_ft_nowin`）。
     * 触边规则**保留**：与窗口那一路一样，mask 里贴到 2 体元边框的器官被跳过
       （`intact_organ_ids`）。但「边」现在是**整卷**的边，而窗口那一路的边是每个 ROI
-      的内部边界 —— 同一条规则在两种几何下选出的器官集合不同，这是 A2 要付的账，
+      的内部边界 —— 同一条规则在两种几何下选出的器官集合不同，这是去滑窗形态要付的账，
       如实登记，不假装它等价。
     * `_center_crop` 兜底**没有**：滑窗那条路里「没有任何窗口命中该器官」是一个
       可修的事件（换个视野再评一次），这里单次前向就是全部视野 —— 没命中就是不在了。
     * `flags*` 由网络自己的 argmax mask 池化到三个 token 网格（`vision_branch.py:126-158`），
       与窗口那一路同一份实现；变的只是被池化的那张 mask 覆盖的范围。
 
-    本函数**故意不复用** `forward_window` 的代码：后者受 `parity_demo.py` 的逐位对拍
+    本函数**故意不复用** `forward_window` 的代码：后者受逐位对拍
     约束（上游 CSV 是它的锚），任何重构都把它从「被验过的东西」变成「要重验的东西」。
     两处相加的那 40 行是这个仓库里比较便宜的一种重复。
 
@@ -586,24 +586,24 @@ def forward_no_window(model: RadarVisual, image, compute_organs, text_feat_dict=
 @torch.inference_mode()
 def infer_volume_nowin(model: RadarVisual, image: torch.Tensor, test_items, text_feat_dict,
                        device: str = 'cpu', compute_organs=None):
-    """A2 的单例主体 —— `infer_volume` 去掉滑窗后的对应物，返回**同构的 res**。
+    """去滑窗形态的单例主体 —— `infer_volume` 去掉滑窗后的对应物，返回**同构的 res**。
 
     返回值与 `infer_volume` 逐键同名（`save_npz` 因此一份实现两用），语义上有三处必须
     登记的差别：
 
-    1. `n_windows` 恒为 1（这就是本臂的定义）。
+    1. `n_windows` 恒为 1（这就是本配置的定义）。
     2. `stitched_mask` 在**整图支路那一卷**的坐标系里（`load_and_prepare_whole` 定形的
        96×256×384），而滑窗那条路的 stitched_mask 在 `load_and_prepare`（非零区 crop +
        DivisiblePad，逐卷变尺寸）的坐标系里。⇒ 由 mask 现算的那四列
        （`organ_box` / `organ_zprof` / `sizes` / `sag_voxels`）**不能**跟过来用：切片缓存
        与证据 token 的 K/V 读的是后一个坐标系（`slice_frontend.py:10`），拿这一卷的 box
        去框那一卷的层 = 每个器官的证据都来自别人的位置，前向不报错、读数全假。
-       所以 A2 的缓存在编码时把这四列从滑窗缓存**原样搬过来**（`cache.py --geom-from-root`），
-       meta 记 `geom_frame='window'`。本臂由此退化成真正的单变量：**只有 36 个器官向量
-       换了函数**，几何、切片、题面、步数一律与旗舰同源。
+       所以去滑窗形态的缓存在编码时把这四列从滑窗缓存**原样搬过来**（`cache.py --geom-from-root`），
+       meta 记 `geom_frame='window'`。本配置由此退化成真正的单变量：**只有 36 个器官向量
+       换了函数**，几何、切片、题面、步数一律与基线同源。
     3. 上游的「padded 任一维 >1000 就不做滑窗」跳过规则在这里**不适用**（单次前向
-       没有窗口可跳，输入又被 `load_and_prepare_whole` 定形）。⇒ 那批 study 在旗舰上是
-       `has_feat` 全 False（走可学 missing 槽），在本臂上有真向量。这是覆盖率差异，
+       没有窗口可跳，输入又被 `load_and_prepare_whole` 定形）。⇒ 那批 study 在基线上是
+       `has_feat` 全 False（走可学 missing 槽），在本配置上有真向量。这是覆盖率差异，
        不是等价，run_info / 片尾汇总要把例数记出来。
 
     stitched 的算法与滑窗那条路在「恰好一个窗口、覆盖全卷」时逐位相同：那边是
@@ -684,7 +684,7 @@ def infer_whole(model: 'RadarPlusVisual', image: torch.Tensor, device: str = 'cp
             '不要拿器官支路那卷非零区 crop 的结果凑')
     if not hasattr(model, 'attention_whole'):
         raise ValueError('整图分支需要 RadarPlusVisual（radar_ft 身份）；'
-                         'pretrain 权重里没有 *_whole（C.43 ② 实测 0 个张量）')
+                         'pretrain 权重里没有 *_whole（实测 0 个张量）')
     image = image.to(device)
     seg_probs, seg, emb1, emb2, emb3, _f1, _f2, _f3 = model.visual_encoder(image, None)
     key_whole = value_whole = torch.cat([emb1, emb2, emb3], dim=1)

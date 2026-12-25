@@ -1,20 +1,18 @@
 #!/usr/bin/env python3
 """verdicts_shard*.jsonl → 论文表冻结口径的全部指标。
 
-口径（2026-10-30 与用户对齐，回归锚 = 8 列权威表 + 12 列扩展贴入行）：
+口径（回归锚 = 8 列权威表 + 12 列扩展贴入行）：
   noul   acc    全部 noul 行的微观命中（含 newq/triage）。
          mBAcc  30 种 finding 病的宏平均，每病 = 类平衡召回 (TPR+TNR)/2；
                 parsed=None（不可解析）的行剔除 —— gen 读出下不可解析不算错、不进分母。
          mAUC   同 30 病，每病 AUROC(P(Yes))，P 取全局 Yes 标签（raw 键）。
-         mBrier 同 30 病，每病 mean((P(Yes) − gold)²) 的宏平均（2026-11-03 用户指令
-                「把 bacc 都换成 brier」，表里替掉 mBAcc 列；mBAcc 仍算，供指纹与对账）。
+         mBrier 同 30 病，每病 mean((P(Yes) − gold)²) 的宏平均（表里替掉 mBAcc 列；mBAcc 仍算，供指纹与对账）。
                 行集与 mAUC 一致（有 probs 的行），**不剔** parsed=None。gen 无 probs ⇒
                 None ⇒ 表里 “--”。地板**逐病不同** = prev_d(1−prev_d)（30 病 prev 从
                 0.027 铺到 0.976 ⇒ 地板 0.023–0.250，10.7× 差），所以这一列没有 mBAcc
                 那种统一的 0.5000 锚；恒答 Yes 的病级 Brier = 1−prev_d、恒答 No = prev_d，
                 两者都比气候地板高。要统一地板得除成 BSS = 1 − Brier/气候，本次未做。
-         mF1    同 30 病，每病 F1(正类=Yes)=2TP/(2TP+FP+FN) 的宏平均（2026-11-03 用户
-                指令：noul/choice 两支都加）。与 mBAcc 同分母（parsed=None 剔除）。
+         mF1    同 30 病，每病 F1(正类=Yes)=2TP/(2TP+FP+FN) 的宏平均（noul/choice 两支都加）。与 mBAcc 同分母（parsed=None 剔除）。
                 **注意 F1 没有 BAcc 那种固定地板**：恒答阳性的逐病 F1 = 2p/(1+p)，随
                 prevalence 严格单调，而 30 病 p 从 0.027 铺到 0.976 ⇒ 实测宏平均地板
                 always-Yes = 0.5694、always-No = 0.0000（两者 mBAcc 都是 0.5000）。
@@ -22,10 +20,10 @@
   choice acc    全部 choice 行微观命中。
          mBAcc  26 种病（organ_* 题选项里出现的疾病，去掉 no_abnormality）的宏平均，
                 每病池化所有选项含该病的题，(该病召回 + 非该病召回)/2；
-                不可解析算错（2026-10-30 用户口径：choice 不可解析都算错）。
+                不可解析算错（choice 不可解析都算错）。
          mAUC   同 26 病，每病池化 one-vs-rest AUROC(P(病))。
          mBrier 同 26 病，每病 one-vs-rest mean((P(该病) − 1[gold=该病])²) 的宏平均
-                （同日上表替掉 choice mBAcc 列）。**用二分类 OvR 而不是多类 Brier**：
+                （同表替掉 choice mBAcc 列）。**用二分类 OvR 而不是多类 Brier**：
                 多类的均匀地板 (K−1)/K 随选项数 K 变（实测本集 K∈{2,3,4,5,6,10,11}，
                 地板 0.500→0.909），会把选项长度异质性整个搬进宏平均；OvR 下 25/26 病
                 池内 K 唯一（每病只落在 1 个 qid、qid 选项表跨 study 恒定，实测 0/93 变），
@@ -45,7 +43,7 @@
          QWK    argmax 档位（gen 用解析档位）的微观二次加权 κ，×100；
                 不可解析同样不进计算。
 
-  ── 校准块（2026-11-05 新增，#190；RL 臂判据②「校准没变差」的前置）─────────────
+  ── 校准块（判据②「校准没变差」的前置）─────────────
   每支一套 `cal_*`（支级、行集=该行有完整 probs 的行，`cal_n_cal` 报分母），外加
   noul/choice 的逐病宏平均 `mBSS`/`mECE`（与 mBrier/mAUC 同一行集、同一批病）。
     mBSS   逐病 1 − Brier_d/气候_d，气候_d = 本病经验边际的 prev(1−prev)。把 mBrier
@@ -60,25 +58,25 @@
            score 有、noul 有（K=2 时逐字等于二分类 Brier）、choice **无**（候选是无序
            疾病列表，不硬排队列出一个假数）。
     cal_topECE            支级 top-label ECE，置信度 = 原始 p_max，10 等宽箱，空箱不补。
-           与 analysis/confidence_curve.py 的 Jev 官方 confidence（(p_max−1/n)/(1−1/n)）
+           与 Jev-1.14 官方 confidence（(p_max−1/n)/(1−1/n)）
            **不同尺度，不可互比**。
     cal_AURC              覆盖率–准确率曲线下面积（越大越好）。**必须与同支 acc 连着读**：
            AURC−acc 才是拒答净增益；常数置信度的退化情形按块内随机次序的期望计入，
            此时 AURC 恰等于 acc（这条列的自检，别让并列被排序键排成「先对后错」）。
     correct 一律取冻结的 ok（= 表里 acc 的同源判定；score 那条就是 argmax 档==gold，
-           与 QWK 同源）。gen 臂无 probs ⇒ 整块不进（不静默按 0 或按 0.5 补）。
+           与 QWK 同源）。gen 配置无 probs ⇒ 整块不进（不静默按 0 或按 0.5 补）。
     注：支级 cal_* 覆盖**全部**该支行（含 newq_*/triage_*），而 mBrier/mBSS/mECE 只
     覆盖 30/26 病的宏池 —— 两列的分母不同，读数别串。
     并排看几个 run：python3 analysis/verdict_metrics.py --cmp <dir>:标签 <dir>:标签 …
 
-    🔴 顺带修的口径 bug（#187，choice 疾病级 mAUC/mBrier）：旧实现从**第一个**含该病的
+    🔴 顺带修的口径 bug（choice 疾病级 mAUC/mBrier）：旧实现从**第一个**含该病的
     qid 的第一行嗅一个列名 pk 全场共用，且 `for r0` 的 `break` 落在 `if` 外面（首行无
-    probs ⇒ 整病静默丢）。现在按**每行自己的 qid** 的候选序定列。实测 s32 基座：26 病里
+    probs ⇒ 整病静默丢）。现在按**每行自己的 qid** 的候选序定列。实测 32 层基座：26 病里
     25 病逐字节不变，只有 submucosal_edema（跨 12 个 qid、位次不同）被纠正，
     ΔmAUC=+0.164、ΔmBrier=+0.022 ⇒ 宏平均 choice mAUC **+0.0063**、mBrier +0.0009
     （旧值偏乐观）。全表所有 run 同向受影响，重不重出权威表是单独的决定。
   overall acc   noul+choice 微观命中（score 不进 acc；不可解析算错）。
-         mBAcc  30 种 finding 病，逐病取两支的**等权平均**再宏平均（2026-11-03 口径）：
+         mBAcc  30 种 finding 病，逐病取两支的**等权平均**再宏平均：
                 b(d) = ½·(b_noul(d) + b_choice(d))；某病只有一支有分母就只用那一支
                 （lymphadenopathy / pancreatic_atrophy / prostatomegaly / splenomegaly
                 四病无任何 choice 行）。任何恒答常数的零信息模型此格恒 = 50.00。
@@ -86,7 +84,7 @@
                 池化进同一个 ranking 无法解释，重加权也救不回来；要看 AUC 分别看
                 noul mAUC 与 choice mAUC 两列。
 
-    为什么 overall mBAcc 不能按行级池化（2026-11-02 那版，已废）：池化后
+    为什么 overall mBAcc 不能按行级池化（旧版口径，已废）：池化后
     TPR = wp·TPR_noul + (1-wp)·TPR_choice、TNR = wn·TNR_noul + (1-wn)·TNR_choice，
     wp = P_n/(P_n+P_c)、wn = N_n/(N_n+N_c)，只有 wp == wn 才等于两支等权混合。
     实测 30 病 wp ∈ [0.50,1.00] 而 wn ∈ [0.006,1.00]，几乎处处不等：每个病的阳性
@@ -162,7 +160,7 @@ def ece_top(pairs, nb=10):
     """top-label ECE：pairs=[(p_max, correct)]，等宽 nb 箱，Σ_b (n_b/N)·|acc_b − conf_b|。
 
     空箱不进（不补 0，否则等于把「没有这一箱」当成「校准完美」）。置信度用**原始
-    p_max**，不是 analysis/confidence_curve.py 那套 Jev 官方 confidence
+    p_max**，不是 Jev-1.14 那套官方 confidence
     （(p_max−1/n)/(1−1/n) 削基线）—— 两套数字不同尺度，不可互比；这里选 p_max 是为了
     和文献的 ECE/AURC 同尺度。
     """
@@ -331,12 +329,8 @@ def load_input(input_path):
         if qid.startswith("organ_"):
             choice_dis |= set(keys)
     choice_dis -= {"no_abnormality"}
-    if "usable_test" in str(input_path):
-        assert len(noul_dis) == 30, len(noul_dis)
-        assert len(choice_dis) == 26, len(choice_dis)
-    else:
-        assert noul_dis, "输入里一个 finding_* 病都没有 —— 喂错文件了？"
-        assert choice_dis, "输入里 organ_* choice 选项病为空 —— 喂错文件了？"
+    assert noul_dis, "输入里一个 finding_* 病都没有 —— 喂错文件了？"
+    assert choice_dis, "输入里 organ_* choice 选项病为空 —— 喂错文件了？"
     _INPUT_CACHE[str(input_path)] = (choice_crit, score_levels, noul_dis, choice_dis)
     return choice_crit, score_levels, noul_dis, choice_dis
 
@@ -344,7 +338,7 @@ def load_input(input_path):
 def load_rows(d):
     """读一个产物目录的全部逐题判定行，按 (study, question, type) 去重（保留首现）。
 
-    去重是必需的：断点续跑/多 shard 重投会写出完全相同的重复行（ct_chat 的 words 臂
+    去重是必需的：断点续跑/多 shard 重投会写出完全相同的重复行（某次续跑产物
     有 1,051 行重复 noul，两份逐字节相同）。不去重会把 noul 分母从 37,925 撑到
     38,976，acc/mBAcc 全偏。其余产物目录都恰好 56,825 行，去重是空操作。
     """
@@ -401,7 +395,7 @@ def _cvec(r, keys):
 
     键有三代写法（候选原文 / 小写字母符号 / 大写字母 native 方言），与 choice 侧
     `km.get(dis) or km.get(letter) or km.get(letter.upper())` 同源。**按本行自己的 qid
-    的候选序**解析，不借用别的 qid 的字母 —— 这就是 #187 那条：同一病可以出现在多个
+    的候选序**解析，不借用别的 qid 的字母 —— 这正是那条口径修正：同一病可以出现在多个
     qid 且在该 qid 里位次不同（submucosal_edema 混 5 选/6 选），拿第一个 qid 的字母去
     查别的 qid 的行会静默取错列。写盘时已经是候选集上的 softmax，这里只兜浮点残差。
     """
@@ -431,7 +425,7 @@ def group(rows):
 
 
 def compute(d, inp, noul_dir=None):
-    """一个 run（可选拼接 noul 来源）→ 冻结口径指标 dict。main()/table30.py 共用。"""
+    """一个 run（可选拼接 noul 来源）→ 冻结口径指标 dict。供 main() 与批量汇总共用。"""
     d = Path(d)
     noul_dir = Path(noul_dir) if noul_dir else None
     choice_crit, score_levels, noul_dis, choice_dis = load_input(inp)
@@ -510,7 +504,7 @@ def compute(d, inp, noul_dir=None):
         ba, au, f1s, br, bss, ece = [], [], [], [], [], []
 
         def pcol(r, dis):
-            """该行 probs 里 dis 那一列的概率；列位按**本行自己 qid** 的候选序定（#187）。
+            """该行 probs 里 dis 那一列的概率；列位按**本行自己 qid** 的候选序定。
 
             None = 该行没有完整可用的分布（未覆盖 / 生成式无 probs / 键对不上），
             不进 AUROC/Brier 的分子分母。旧写法是从第一个 qid 的第一行猜一个列名 pk

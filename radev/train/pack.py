@@ -1,29 +1,27 @@
-"""Jev 记录 -> 小 LLM 的训练序列（一序列一题）+ 受限 softmax 的候选集。
-
-计划出处（`.qoder/plans/earnest-mesa-source.md` 步骤 5、§3.2、§3.3）：
+"""导出记录 -> 小 LLM 的训练序列（一序列一题）+ 受限 softmax 的候选集。
 
 * **一序列一题，不打包**。RADAR 嵌入已缓存、重算成本为零，而打包会让第 k 题在答之前
   看见前 k-1 题的 ground truth —— `gallbladder: surgically absent ⇒ gallstones: No`
   这类共现捷径可以不看影像就走。
-* **生成式读出**：答案必须是合法 Jev 应答。候选集与答案文本**只在本模块一处定义**，
+* **生成式读出**：答案必须是合法的单 token 应答。候选集与答案文本**只在本模块一处定义**，
   训练与评估共用（两处各写一套就是下一个「改一处忘一处」）。
-* 两条机器断言（plan §6 验证清单第 4/5 条）：
-  a13  答案 token 序列**单射** —— 不同候选不得编成同一串，否则受限 softmax 永远分不开
+* 两条机器断言：
+  单射  答案 token 序列**单射** —— 不同候选不得编成同一串，否则受限 softmax 永远分不开
        它们。最终导出用单 token 符号（choice a..z / noul a,b / score 1..5），
        `AnswerSpace.single_token` 在装载时逐候选硬断言；内部题面或旧导出的多 token
        候选仍走序列 log-prob 求和（见 model.py）。
-  a14  候选集 == 该题 criteria：choice 用 `criteria` 的 key 集合（顺序即索引序），
+  候选一致  候选集 == 该题 criteria：choice 用 `criteria` 的 key 集合（顺序即索引序），
        score 用 `len(criteria) == config.SCORE_LEVEL_COUNT`。候选**不另抄一份病名表** ——
        从题面本身取，这就是这条断言的机器化表达。
 
-noul 的语义约定：`out_v3` 的 `t_noul(v) = int(lab == findings.POS)`（`build/noul.py:25`）
+noul 的语义约定：`t_noul(v) = int(lab == findings.POS)`
 ⇒ 1 = 题面陈述成立 = `Yes`。`target_index()` 是**唯一**一处做 key -> index 映射的地方。
 
 模板是手工拼的（不用 `apply_chat_template`）：视觉 token 块要插在 state 与题面之间，
 chat 模板表达不了中间的插槽；LLaVA / Hulu-Med 也都是手工拼。切分点落在特殊 token 上，
 三段独立 encode 不会引入跨边界 BPE 合并。
 
-**B 支（宿主 = 原生多模态 Qwen3.5）序列里有两块视觉**：先 N 组
+**宿主 = 原生多模态 Qwen3.5 时序列里有两块视觉**：先 N 组
 `vision_start + c×image_token + vision_end`（c 由 `slice_counts(grid)` 现算），再 36/37 个
 RADAR 槽（空闲 id，见 `model.py`）。两条通道靠**不同的 token id** 分开，`mm_token_type_ids`
 只有图像位是 1 —— 宿主的 M-RoPE 读这张表，读不到就退成 1D 位置。
@@ -44,7 +42,7 @@ class AnswerSpace:
     （与 keys 一一对应）。`ordinal` 供 metrics 选 QWK / 逐档 MAE。
 
     `source_texts` 是题干里展示的语义候选文本（符号模式下 `texts` 是 a/1/b，语义文本
-    只用于跨卷一致性核对与报数）；`single_token=True` 是 Jev 单 token 输出的硬约束，
+    只用于跨卷一致性核对与报数）；`single_token=True` 是单 token 输出的硬约束，
     `encode_space` 会在装载时逐候选断言，不允许静默退回多 token。"""
     kind: str
     keys: tuple
@@ -59,7 +57,7 @@ class AnswerSpace:
 
 
 def space_for(question, ins):
-    """题面 -> AnswerSpace（a14 在这里断言）。`question` 只用于报错定位。"""
+    """题面 -> AnswerSpace（候选一致断言在这里）。`question` 只用于报错定位。"""
     t = ins.get('type')
     if t == 'noul':
         return AnswerSpace('noul', ('No', 'Yes'), ('No', 'Yes'), False)
@@ -87,7 +85,7 @@ def space_for(question, ins):
 
 def target_index(space, target):
     """出厂 target -> 候选下标。`choice` 那条用 `.index()` —— target 不在候选集里时抛
-    ValueError，正是 a14 的反向断言（target ⊆ 候选集）。"""
+    ValueError，正是候选一致的反向断言（target ⊆ 候选集）。"""
     if space.kind == 'noul':
         i = int(target['noul'])
         if i not in (0, 1):
@@ -122,7 +120,7 @@ def _special_id(tok, token):
 
 
 def encode_space(space, tok, lead=' '):
-    """a13：逐候选编码 + 单射断言。纯函数（无缓存）—— dataset 对**唯一答案空间**建表，
+    """逐候选编码 + 单射断言。纯函数（无缓存）—— dataset 对**唯一答案空间**建表，
     不是每题重编。
 
     内部题面统一带**前导空格**编码：Qwen BPE 的词首形式（Ġ 前缀）在实测里更短 ——
@@ -141,15 +139,15 @@ def encode_space(space, tok, lead=' '):
         cand.append(tuple(ids))
     if len(set(cand)) != len(cand):
         dup = [c for c in cand if cand.count(c) > 1]
-        raise AssertionError(f'a13 违反：候选编成同一串 {sorted(set(dup))}（{space.texts}）')
+        raise AssertionError(f'单射断言违反：候选编成同一串 {sorted(set(dup))}（{space.texts}）')
     im_end = _special_id(tok, IM_END)
     for ids in cand:
         if im_end in ids:
-            raise ValueError(f'a13：候选 {ids} 里混进 {IM_END}，会截断序列')
+            raise ValueError(f'单射断言：候选 {ids} 里混进 {IM_END}，会截断序列')
     single = all(len(c) == 1 for c in cand)
     if space.single_token and not single:
         bad = [(t, len(c)) for t, c in zip(space.texts, cand) if len(c) != 1]
-        raise ValueError(f'{space.kind}: Jev 要求单 token 答案，但 {bad} 不是 —— '
+        raise ValueError(f'{space.kind}: 决策读出要求单 token 答案，但 {bad} 不是 —— '
                          '检查候选符号与 tokenizer 词表')
     return EncodedSpace(tuple(cand), single)
 
@@ -157,7 +155,7 @@ def encode_space(space, tok, lead=' '):
 def slice_counts(grid, merge):
     """`image_grid_thw` [N,3]（patch 计数的 t/h/w）+ spatial_merge_size -> 每片占位数。
 
-    口径是**实测**的（`analysis/probe_q35_proc.py`，2026-10-14）：512×512 -> grid
+    口径是**实测**的：512×512 -> grid
     [1,32,32] -> 256 个 `image_token`；256×384 -> [1,24,16] -> 96。即
     `t·h·w / merge²` —— h/w 已经是 patch 数，**不要再除一次 patch 尺寸**
     （除错了会得到 1 与 0 这种看着也自洽的数，探针里就踩过）。
@@ -192,7 +190,7 @@ def build_example(tok, state, ins_text, space, enc, answer_index, n_vis, ph_id,
     `ph_id` 是视觉占位 token（调用方给，N_VIS 个）：序列里这些位置在 model.py 里被
     projector 输出**整体覆盖**，所以取哪个特殊 token 不影响前向，只影响可读性。
 
-    **B 支的双插槽**（宿主是原生多模态时）：`img_counts` 是每片切片的占位数、`img_ids`
+    **双插槽**（宿主是原生多模态时）：`img_counts` 是每片切片的占位数、`img_ids`
     是 `(vision_start, image_token, vision_end)` 三元组，两者都由调用方从宿主 config +
     `image_grid_thw` 给（**不在这里算** —— 这里没有 tokenizer 之外的输入尺寸信息）。
     切片块插在 RADAR 槽**之前**，两条通道各占各的 id，所以 model.py 里两次
@@ -214,7 +212,7 @@ def build_example(tok, state, ins_text, space, enc, answer_index, n_vis, ph_id,
     """
     if n_summary is not None:
         if img_counts is not None:
-            raise ValueError('n_summary（池化臂）与 img_counts（逐片占位）互斥 —— '
+            raise ValueError('n_summary（池化配置）与 img_counts（逐片占位）互斥 —— '
                              '池化后序列里只有一个摘要块')
         if img_ids is None:
             raise ValueError('n_summary 需要 img_ids（宿主的 vision_start/image/end 三元组）')
@@ -279,7 +277,7 @@ def build_example(tok, state, ins_text, space, enc, answer_index, n_vis, ph_id,
     for name, vec in (('labels', labels), ('vis_mask', vis_mask),
                       ('mm_token_type_ids', mm), ('ev_mask', ev_mask)):
         if vec is not None and len(vec) != len(input_ids):
-            raise AssertionError(f'a18 违反：{name} 长 {len(vec)} != input_ids 长 '
+            raise AssertionError(f'长度断言违反：{name} 长 {len(vec)} != input_ids 长 '
                                  f'{len(input_ids)}（n_vis={n_vis} img_counts={img_counts}）')
     out = {'input_ids': input_ids, 'labels': labels, 'vis_mask': vis_mask,
            'answer_start': pose, 'answer_len': answer_len}
@@ -292,7 +290,7 @@ def build_example(tok, state, ins_text, space, enc, answer_index, n_vis, ph_id,
 
 
 def _norm_ev(ev_organs, ev_ph_id, n_vis, ph_id, img_ids):
-    """证据器官行号 -> 排序去重的 set。`ev_ph_id` 给了才算数（None = 臂没开）。"""
+    """证据器官行号 -> 排序去重的 set。`ev_ph_id` 给了才算数（None = 配置没开）。"""
     if ev_ph_id is None:
         if ev_organs:
             raise ValueError('给了 ev_organs 却没给 ev_ph_id —— 证据占位符没有 id 可用')
@@ -320,7 +318,7 @@ def build_export_example(tok, prompt_text, cand_ids, answer_index, n_vis, ph_id,
     """
     if n_summary is not None:
         if img_counts is not None:
-            raise ValueError('n_summary（池化臂）与 img_counts（逐片占位）互斥')
+            raise ValueError('n_summary（池化配置）与 img_counts（逐片占位）互斥')
         if img_ids is None:
             raise ValueError('n_summary 需要 img_ids')
         if int(n_summary) < 1:
@@ -382,7 +380,7 @@ def build_export_example(tok, prompt_text, cand_ids, answer_index, n_vis, ph_id,
     for name, vec in (('labels', labels), ('vis_mask', vis_mask), ('mm_token_type_ids', mm),
                       ('ev_mask', ev_mask)):
         if vec is not None and len(vec) != len(input_ids):
-            raise AssertionError(f'a18 违反：{name} 长 {len(vec)} != input_ids 长 '
+            raise AssertionError(f'长度断言违反：{name} 长 {len(vec)} != input_ids 长 '
                                  f'{len(input_ids)}（n_vis={n_vis} img_counts={img_counts}）')
     out = {'input_ids': input_ids, 'labels': labels, 'vis_mask': vis_mask,
            'answer_start': pose, 'answer_len': answer_len}

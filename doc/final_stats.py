@@ -1,12 +1,13 @@
-import os
-"""Final documentation stats for the ACTUAL train/test files:
-   train+val = out_dataset_final_sym/train_val.json ; test = out_dataset_final_sym/test.json.
-study->split from out_v3 (authoritative). Writes out_dataset_doc/final_stats.json.
-"""
-import json, os, collections
+"""Per-split documentation stats for the released IID files (read-only).
 
-ROOT = os.environ.get('RADEV_SOURCE_ROOT', '.')
-OUT = os.path.join(ROOT, 'out_dataset_doc')
+Sources: data/iid/train_val.json + data/iid/test.json; study->split comes from the
+release keep lists (question_keep.tsv / newq_keep.tsv). Writes doc/final_stats.json.
+"""
+import csv, json, os, collections
+
+ROOT = os.environ.get('RADEV_RELEASE_ROOT', '.')
+OUT = os.path.join(ROOT, 'doc')
+
 
 def fam_of(qid):
     for p, f in (('finding_', 'finding'), ('organ_', 'organ'), ('score_', 'score'),
@@ -15,34 +16,44 @@ def fam_of(qid):
             return f, qid[len(p):]
     return 'other', qid
 
+
 def infer_type(user_text, ans):
     if ans in ('1', '2', '3', '4', '5'): return 'score'
     if 'a = No, b = Yes' in user_text: return 'noul'
     return 'choice'
 
-# study -> split from out_v3
-study2split = {}
-for sp in ('train', 'val', 'test'):
-    with open(os.path.join(ROOT, 'out_v3', sp + '.jsonl'), encoding='utf-8') as f:
-        for line in f:
-            if line.strip():
-                r = json.loads(line)
-                study2split[r['x_radev']['study_id']] = sp
 
-te = json.load(open(os.path.join(ROOT, 'out_dataset_final_sym/test.json'), encoding='utf-8'))
-tv = json.load(open(os.path.join(ROOT, 'out_dataset_final_sym/train_val.json'), encoding='utf-8'))
+def keep_rows():
+    rows = []
+    for fn in ('question_keep.tsv', 'newq_keep.tsv'):
+        with open(os.path.join(ROOT, fn), encoding='utf-8') as f:
+            rows += list(csv.DictReader(f, delimiter='\t'))
+    return rows
 
-# validate inference on test (has ground-truth 'type')
-mism = 0
-for it in te:
-    if infer_type(it['question'], it['answer']) != it['type']:
-        mism += 1
-print('type-inference mismatches on test:', mism, '/', len(te))
+
+st_split = collections.defaultdict(set)
+for r in keep_rows():
+    st_split[r['study_id']].add(r['split'])
+multi = {s: sorted(v) for s, v in st_split.items() if len(v) > 1}
+assert not multi, f'study appears in multiple splits: {sorted(multi)[:5]}'
+study2split = {s: next(iter(v)) for s, v in st_split.items()}
+
+te = json.load(open(os.path.join(ROOT, 'data/iid/test.json'), encoding='utf-8'))
+tv = json.load(open(os.path.join(ROOT, 'data/iid/train_val.json'), encoding='utf-8'))
+
+# train_val carries no 'type' field: infer it, and validate the inference on test
+mism = [it['id'] for it in te if infer_type(it['question'], it['answer']) != it['type']]
+print('type-inference mismatches on test:', len(mism), '/', len(te))
+assert not mism, mism[:5]
+
+unmapped = sorted({it['id'].split('::', 1)[0] for it in tv} - set(study2split))
+assert not unmapped, f'{len(unmapped)} train_val studies absent from keep lists: {unmapped[:5]}'
 
 agg = {sp: {'total': 0, 'type': collections.Counter(), 'fam': collections.Counter(),
             'organ': collections.Counter(), 'disease': collections.Counter(),
             'fd': collections.Counter(), 'fd_pos': collections.Counter(),
-            'studies': set()} for sp in ('train', 'val', 'test', 'UNKNOWN')}
+            'studies': set()} for sp in ('train', 'val', 'test')}
+
 
 def add(sid, qid, ty, sp, ans):
     a = agg[sp]; a['total'] += 1; a['type'][ty] += 1
@@ -53,15 +64,15 @@ def add(sid, qid, ty, sp, ans):
         a['fd'][key] += 1
         if ans == 'b': a['fd_pos'][key] += 1
 
+
 for it in te:
     sid, qid = it['id'].split('::', 1)
     add(sid, qid, it['type'], 'test', it['answer'])
 for it in tv:
     sid, qid = it['id'].split('::', 1)
-    sp = study2split.get(sid, 'UNKNOWN')
     u = [m['content'] for m in it['messages'] if m['role'] == 'user'][0]
     a = [m['content'] for m in it['messages'] if m['role'] == 'assistant'][0]
-    add(sid, qid, infer_type(u, a), sp, a)
+    add(sid, qid, infer_type(u, a), study2split[sid], a)
 
 res = {}
 for sp, a in agg.items():
@@ -71,10 +82,11 @@ for sp, a in agg.items():
                'finding_disease': dict(a['fd'].most_common()),
                'finding_pos': dict(a['fd_pos'].most_common()),
                'other_topic': dict(a['disease'].most_common())}
-json.dump(res, open(os.path.join(OUT, 'final_stats.json'), 'w', encoding='utf-8'),
-          ensure_ascii=False, indent=1)
+os.makedirs(OUT, exist_ok=True)
+with open(os.path.join(OUT, 'final_stats.json'), 'w', encoding='utf-8') as f:
+    json.dump(res, f, ensure_ascii=False, indent=1)
 
-for sp in ('train', 'val', 'test', 'UNKNOWN'):
+for sp in ('train', 'val', 'test'):
     a = res[sp]
     print('\n==', sp, 'total', a['total'], 'studies', a['n_studies'])
     print('  type', a['type'])

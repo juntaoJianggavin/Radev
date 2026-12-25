@@ -1,7 +1,7 @@
 """组装：RADAR 器官嵌入 -> projector -> 小 LLM -> 受限 softmax 读出。
 
-计划出处（plan 步骤 5 / §3.2、§3.3）。受限 softmax 的候选集与答案文本由
-`pack.py` 一处定义（a13 单射、a14 候选 == criteria），本模块只负责打分。
+受限 softmax 的候选集与答案文本由 `pack.py` 一处定义（单射断言、
+候选 == criteria 断言），本模块只负责打分。
 
 **两条打分路径，训练一条、评估一条**，差别只在候选前缀：
 
@@ -21,7 +21,7 @@
 两条路径的候选 id 都来自 `dataset` 的 `EncodedSpace.cand_ids`（`pack.encode_space`），
 包括「前导空格」这条编码约定 —— 这里不碰 tokenizer。
 
-**B 支：两条视觉通道并存**（宿主换成原生多模态的 Qwen3.5 之后）：
+**原生多模态通路：两条视觉通道并存**（宿主换成原生多模态的 Qwen3.5 之后）：
 
 * **原生通道**：CT 切片当普通图片喂给宿主自带的 `visual` 塔。嵌入由宿主自己的
   `get_image_features(pixel_values, image_grid_thw)` 出，写进 `input_ids` 里
@@ -37,7 +37,7 @@
   所以 `_positions()` 用宿主自己的 `get_rope_index` 算出 `[3,B,T]` 再显式传 `position_ids`
   —— 传了 `position_ids`，`compute_3d_position_ids` 整段被跳过（:1674）。
 
-**池化臂（`--fusion-pool N`）**是 B 支的第三种视觉接线：序列里不再有「每片 t·h·w/merge²」
+**池化配置（`--fusion-pool N`）**是第三种视觉接线：序列里不再有「每片 t·h·w/merge²」
 个图像占位符，而是 N 个摘要占位符（N = 器官数 36）。视觉塔仍按真实切片出 ΣL 行，`_embed`
 里先（可选）过 `SliceOrganFusion`，再用 projector 的 36 个器官嵌入做 query、以全部切片
 token 为 K/V 做交叉注意力池化，最后把 N 行摘要 scatter 进这 N 个位置。摘要对 LLM 就是
@@ -64,8 +64,8 @@ _DTYPES = {'bfloat16': torch.bfloat16, 'bf16': torch.bfloat16,
 def _text_cfg(cfg):
     """取**文本侧** config：复合宿主（Qwen3.5 多模态 = text_config + vision_config）的
     顶层没有 `hidden_size`，直接读会 `AttributeError: 'Qwen3_5Config' object has no
-    attribute 'hidden_size'`（实测 2026-10-20，0.8B：顶层无该键，text_config 是 1024）；
-    扁平文本宿主（A 支的 Qwen3）自己就是文本 config，没有 `text_config` 属性。
+    attribute 'hidden_size'`（实测 0.8B：顶层无该键，text_config 是 1024）；
+    扁平文本宿主（纯 RADAR 通路的 Qwen3）自己就是文本 config，没有 `text_config` 属性。
     两条通道都从这里取，不按调用方声明分支。
     """
     tc = getattr(cfg, 'text_config', None)
@@ -126,7 +126,7 @@ def _cand_index(cand_ids, answer_start, device, answer_len=None):
             dropped)
 
 
-class JevModel(nn.Module):
+class RadevModel(nn.Module):
     """`llm`（冻结与否由调用方决定）+ `projector`（`[B,36,256] -> [B,36,D_llm]`）。
 
     序列里的视觉占位符（`vis_mask`，36 个/行）在 `_embed` 里被 projector 输出**整体覆盖**
@@ -134,7 +134,7 @@ class JevModel(nn.Module):
     `n_vis=0`）时 projector 不参与，同一份代码跑 ① 级地板。
 
     宿主是原生多模态（有 `vision_config`）时多一条通道：`input_ids` 里的
-    `image_token_id` 位置由宿主自己的 `visual` 塔填（B 支），见模块 docstring。
+    `image_token_id` 位置由宿主自己的 `visual` 塔填（原生多模态通路），见模块 docstring。
     """
 
     def __init__(self, llm, projector, *, pad_id=None, fusion=None, pool=None,
@@ -186,7 +186,7 @@ class JevModel(nn.Module):
                                  '证据 token 的 K/V 来自 2D 塔输出')
             if self.organ2d is not None or self.pool is not None:
                 raise ValueError('organ-evidence 与 organ2d/fusion-pool 互斥 —— '
-                                 '三条臂都改器官段的序列/嵌入结构，只能开一条')
+                                 '三个配置都改器官段的序列/嵌入结构，只能开一条')
 
     @classmethod
     def from_pretrained(cls, model_path, *, n_organs=N_ORGANS, dtype='bfloat16',
@@ -195,21 +195,21 @@ class JevModel(nn.Module):
                         evidence=False, route=False, route_visual=False,
                         route_perorgan=False, ev_nobox=False, index=True,
                         acquire=False):
-        """加载 Qwen3.5 宿主 + 新建 projector（A/B 两支同一宿主，A 支不喂切片）。
+        """加载 Qwen3.5 宿主 + 新建 projector（两条通路同一宿主，RADAR 单通道不喂切片）。
 
         LLM 权重按 `dtype` 加载；**projector 恒为 fp32**（`_embed` 里把它的输出 cast 到
         LLM 的 dtype）。`freeze_llm=True` 时只有 projector 有梯度（全参训练是默认 ——
-        plan 只冻结 RADAR，不冻结小 LLM）。`has_whole=True` 给 radar_ft 的整图分支多开
+        口径只冻结 RADAR，不冻结小 LLM）。`has_whole=True` 给 radar_ft 的整图分支多开
         一个槽位，必须与 `VisualFrontend.want_whole` / `dataset.n_rows` 一致。
-        `fuse=True` 建 `SliceOrganFusion`（B 支 `--fuse`；恒 fp32、零初始化恒等起点 ——
+        `fuse=True` 建 `SliceOrganFusion`（`--fuse`；恒 fp32、零初始化恒等起点 ——
         它挂在模型上，`freeze_llm` 只冻 `llm.parameters()`，所以对齐段它照常有梯度）。
-        `index=False` 把 projector 的槽位身份嵌入换成单个共享向量（A1 消融 `--organ-index off`；
+        `index=False` 把 projector 的槽位身份嵌入换成单个共享向量（去解剖索引消融 `--organ-index off`；
         固定行序那一半在 `dataset.py` 的 `--slot-perm` 那边撤）。
 
         **宿主类按 config 选**，不按调用方声明：有 `vision_config` 就走
-        `AutoModelForImageTextToText`（Qwen3.5 系，B 支两条通道），没有就走
+        `AutoModelForImageTextToText`（Qwen3.5 系，两条视觉通道），没有就走
         `AutoModelForCausalLM`（纯文本基座，只有 RADAR 一条通道）。
-        实测（2026-10-14，jjt_mllm / tf 5.7）：`AutoModelForCausalLM.from_config` 拿
+        实测（transformers 5.7）：`AutoModelForCausalLM.from_config` 拿
         Qwen3.5 的 VL config 会当场 `AttributeError: 'Qwen3_5Config' has no attribute
         'vocab_size'` —— 它映射到 `Qwen3_5ForCausalLM`（纯文本类，读扁平 config）。
         所以「按 model_type 选类」不是风格问题，选错就载不进（`from_pretrained` 那条
@@ -270,12 +270,12 @@ class JevModel(nn.Module):
         存在的理由是步骤 5 的验证不该依赖真实 LLM 权重 —— 它验的是前向数学、索引与
         受限 softmax，不是模型质量。真训练一律走 `from_pretrained`。
 
-        `vl=True` 用随机初始化的 **Qwen3.5 多模态**宿主（B 支冒烟：两条通道 + M-RoPE
-        的接线）；`vl=False` 用同代的 **Qwen3.5 纯文本**宿主（A 支冒烟，只有 RADAR
+        `vl=True` 用随机初始化的 **Qwen3.5 多模态**宿主（多模态冒烟：两条通道 + M-RoPE
+        的接线）；`vl=False` 用同代的 **Qwen3.5 纯文本**宿主（纯文本冒烟，只有 RADAR
         一条通道）。两处不能想当然：
 
         * `vocab_size` 要 **> RADAR 槽的占位 id**（真模型里是词表尾部的空闲 id 248077）。
-          只给 `len(tok)` 会让 `_embed` 的越界检查在 B 支当场炸 —— 所以留 `vocab_slack`。
+          只给 `len(tok)` 会让 `_embed` 的越界检查在多模态通路当场炸 —— 所以留 `vocab_slack`。
         * `text_config.out_hidden_size` 必须 == 文本 `hidden_size`，否则原生通道的
           `masked_scatter` 维度对不上（真权重里 27B 是 5120、0.8B 实测 1024，各自自洽）。
         """
@@ -342,7 +342,7 @@ class JevModel(nn.Module):
     def radar_slot_id(self, n_tokenizer_tokens):
         """RADAR 槽该用的占位 id：词表里**没有对应字符串**的那一段。
 
-        实测（Qwen3.5-0.8B，`analysis/probe_q35_proc.py`）：`len(tok)=248077` 而上限
+        实测（Qwen3.5-0.8B）：`len(tok)=248077` 而上限
         `vocab_size=248320` —— 尾部 243 个 id 解码为空串，任何 tokenizer 往返都产不出它们
         （探针里把 248077 塞进文本再 encode，回来是 0 个）。用它当器官槽的占位符，
         就不需要 `resize_token_embeddings`（那会动 embedding 形状，与存盘权重不再同源），
@@ -452,7 +452,7 @@ class JevModel(nn.Module):
         相同（`apply_acq_mask` 只改 has_feat/organ_box）；视觉塔 attention_dropout=0
         ⇒ 前向确定 ⇒ 共享与逐份前向**逐位同值**，repeat 的反向把 G 份梯度求和回同一
         份塔输出 ⇒ 梯度也与逐份前向累积一致。省 G× 塔激活显存（4B 全参+ref 的 OOM 主因）。
-        只在 `ev_vision_group>1` 时由 `_embed` 调；既有臂与 eval（G=1）不走这里。
+        只在 `ev_vision_group>1` 时由 `_embed` 调；既有配置与 eval（G=1）不走这里。
         """
         N = int(pix_rows.shape[0])
         if N % G != 0:
@@ -493,7 +493,7 @@ class JevModel(nn.Module):
 
         `has_feat`（evgrpo `--organ-acquire`）：获取掩码把未取槽的 has_feat 翻 False。
         整图槽没有 organ_box，has_feat 是它唯一的证据杠杆 —— 被屏的整图若仍走 cross-att
-        会把全卷切片漏进来。仅 `self.acquire` 开着时启用这条回退；既有臂（acquire=None）
+        会把全卷切片漏进来。仅 `self.acquire` 开着时启用这条回退；既有配置（acquire=None）
         逐位不变（它们的整图证据只在无绑定题上、且从不被 mask，见 views.plan_views）。
         """
         outs = []
@@ -527,7 +527,7 @@ class JevModel(nn.Module):
                pixel_values=None, image_grid_thw=None, tower_rows=None,
                organ_box=None, slice_z=None, ev_mask=None, ev_organs=None,
                route_mask=None, ev_vision_group=None, pix_rows=None, n_img=None):
-        """词嵌入 ->（B 支）原生切片覆盖 `image_token_id` 位 -> RADAR 槽覆盖占位符位。
+        """词嵌入 ->（多模态通路）原生切片覆盖 `image_token_id` 位 -> RADAR 槽覆盖占位符位。
 
         `--fuse` 时切片 token 在 scatter 之前先过 `SliceOrganFusion`（Q=切片 token，
         K/V=器官向量）—— 训练与 `score_exact()` 都经这里，一处接线两条路自动一致。
@@ -545,7 +545,7 @@ class JevModel(nn.Module):
         `--organ-evidence`（第四条）：切片 token 同样不进序列，但器官槽后各跟一个**证据
         占位符**（`ev_mask`，pack 按 ev_organs 交错拼的）—— 绑定器官的 box 区域切片 token
         经 cross-att 出一个 token 填进该位（`_evidence_embeds`）。器官槽本身照常走
-        projector（这条臂不改 v32，证据是**加法**不是替换）。无绑定器官的题回退整图全局槽
+        projector（这条配置不改 v32，证据是**加法**不是替换）。无绑定器官的题回退整图全局槽
         （第 37 槽）：query=整图嵌入、K/V=全部切片 token（见 `_evidence_embeds`）。
 
         两条通道的插槽**必须不相交**：原生通道按 `input_ids == image_token_id` 找位置，
@@ -577,8 +577,8 @@ class JevModel(nn.Module):
             imask = input_ids == self.image_token_id
             if self.evidence is not None:
                 if int(imask.sum()) != 0:
-                    raise ValueError(f'organ-evidence 臂的序列里有 {int(imask.sum())} 个图像'
-                                     '占位符 —— 该臂切片 token 不进序列，pack 拼了逐片插槽'
+                    raise ValueError(f'organ-evidence 配置的序列里有 {int(imask.sum())} 个图像'
+                                     '占位符 —— 该配置切片 token 不进序列，pack 拼了逐片插槽'
                                      '就是接线错')
                 if ev_mask is None or ev_organs is None:
                     raise ValueError('organ-evidence 开着但批次缺 ev_mask/ev_organs —— '
@@ -605,8 +605,8 @@ class JevModel(nn.Module):
                     raise ValueError('证据占位与器官槽占位相交 —— 两种 id 用串了')
             elif self.organ2d is not None:
                 if int(imask.sum()) != 0:
-                    raise ValueError(f'organ2d 臂的序列里有 {int(imask.sum())} 个图像占位符 —— '
-                                     '该臂切片 token 不进序列，pack 拼了逐片插槽就是接线错')
+                    raise ValueError(f'organ2d 配置的序列里有 {int(imask.sum())} 个图像占位符 —— '
+                                     '该配置切片 token 不进序列，pack 拼了逐片插槽就是接线错')
                 if organ_box is None or slice_z is None or tower_rows is None:
                     raise ValueError('organ2d 开着但批次缺 organ_box/slice_z/tower_rows —— '
                                      '空间归属的三要素少一个就没法聚合')
@@ -626,7 +626,7 @@ class JevModel(nn.Module):
             elif self.pool is not None:
                 B, N = input_ids.shape[0], self.pool.n_tok
                 if int(imask.sum()) != B * N:
-                    raise ValueError(f'池化臂的序列里有 {int(imask.sum())} 个图像占位符，'
+                    raise ValueError(f'池化配置的序列里有 {int(imask.sum())} 个图像占位符，'
                                      f'期望 {B}×{N} —— pack.py 没按摘要数拼块')
                 if feats is None or has_feat is None:
                     raise ValueError('--fusion-pool 开着但批次没给 feats/has_feat —— '
@@ -838,13 +838,13 @@ class JevModel(nn.Module):
 
         `oneshot`（默认开）：本批候选**全部单 token** 时每题只推一次前缀，K 个分数取自
         同一行 logits 的第 `l-1` 位。因果注意力下该位的输出与后面接哪个候选 token 无关，
-        所以逐候选复制前缀多出来的 K-1 次是重复计算（整卷 meanK=3.061 ⇒ 老口径每条臂
+        所以逐候选复制前缀多出来的 K-1 次是重复计算（整卷 meanK=3.061 ⇒ 老口径每个配置
         多跑 117,140 次前向，且每次都重过一遍该题的视觉塔）。候选里有任何一个多 token
         （旧导出的 `Answer: …` 族，首 token 常相同、要逐位累加 `log P(tok_j | prompt +
         tok_<j)`）时自动退回逐候选路径 —— 一次前缀前向给不齐那个链。`--score-oneshot 0`
         强制走逐候选老路，用于新旧读数对拍。
 
-        B 支下每个**行**都要**复制该样本自己的像素**：视觉塔的输出行数由 `image_grid_thw`
+        多模态通路下每个**行**都要**复制该样本自己的像素**：视觉塔的输出行数由 `image_grid_thw`
         定，共享一份 `pixel_values` 而只扩 `input_ids` 会让插槽数与特征行数对不上
         （`_embed` 里那条断言就是拦这个）。所以按样本的像素行界切片重拼。
         """
@@ -909,7 +909,7 @@ class JevModel(nn.Module):
                 if self.pool is not None:
                     tower = batch.get('tower_rows')
                     if tower is None:
-                        raise ValueError('池化臂的 score_exact 缺 tower_rows —— '
+                        raise ValueError('池化配置的 score_exact 缺 tower_rows —— '
                                          '数据面没记每样本视觉塔输出行数')
                     tr = tower.new_tensor([int(tower[b]) for b, _ in chunk])
                 elif self.organ2d is not None:

@@ -1,8 +1,9 @@
 # Radev 数据集文档（以实际 train / test 文件为准）
 
-生成：2026-11-15。数字均由脚本从原始产物直接统计：
-`doc/final_stats.py` → `final_stats.json`（实际 train/test），
-`doc/iid_stats.py` → `iid_stats.json`（清洗闸）。
+第 1–3 节的数字均由脚本从**发布文件**直接统计，可复现：
+`doc/final_stats.py` → `final_stats.json`（逐 split 分布），
+`doc/iid_stats.py` → `iid_stats.json`（发布名单组成、名单↔文件对账、划分泄漏检查）。
+第 4–7 节描述上游标注核验与清洗流程，其输入（出厂题库、读者投票、抽检记录）不随发布分发。
 
 **训练集 = HF `hf/iid/train.jsonl.gz`（train+val，223,286）；
 测试集 = HF `hf/iid/test.jsonl.gz`（56,825）。合计 280,111。**
@@ -10,37 +11,38 @@
 
 ---
 
-## 1. 数据划分细节 + 每 split 样本量 + 泄漏（需求 1 / 8 / 9）
+## 1. 数据划分细节 + 每 split 样本量 + 泄漏
 
 - **来源**：IID = the source cohort 腹部 CT（`reports_final.xlsx`+`metadata.csv`+`five_years_disease_task.csv`），
   图像 `iid/<study_id>.nii.gz`；labeler=rule_v4，schema 2.0，route t2。
 - **划分单位 = study（study_id）**，split 继承源数据 `Split` 列（非重新随机）。
-- **已在实际文件上验证**：train_val 与 test **study 重叠=0、image 重叠=0** ⇒ **无同 study/同报告/同图像泄漏**。
+- **已在实际文件上验证**：train_val 与 test **study 重叠=0、image 重叠=0** ⇒ **无同 study/同报告/同图像泄漏**
+  （`iid_stats.json` 的 `D_leakage_checks`）。
 - **⚠️ 不是 patient 级**：无 patient_id，同一病人不同 study 可能跨 split；源数据对全部 study 打
   `patient_leakage_possible=True`。**只能声称防同 study/同报告，不能声称防同病人。**
-- `02_leakage` 断言（state_leak=0 / state_acq_leak=0）查的是**题面是否泄答案**，另一回事，已通过。
+- 题面泄漏断言（state_leak=0 / state_acq_leak=0）查的是**题面是否泄答案**，另一回事，已通过。
+- **名单↔文件对账**：仓库根 `question_keep.tsv`（253,558）+ `newq_keep.tsv`（26,553）= 280,111，
+  与发布文件的 id 集合**逐条相同**（双向差集均为 0）；25,270 个 study 无一跨 split。
 
 **每 split（实际文件）：**
 
 | split | 问题数 | study 数 |
 |---|---|---|
-| train | 168,093 | 15,178 |
-| val | 55,175 | 5,009 |
+| train | 168,109 | 15,180 |
+| val | 55,177 | 5,010 |
 | test | 56,825 | 5,080 |
 | 合计 | **280,111** | **25,270** |
 
-（train_val 里另有 18 条 / 3 study 不在源 split 映射中，属 few-shot/边缘条目，计入 train_val 223,286。）
-
 ---
 
-## 2. Question type 分布（需求 2）
+## 2. Question type 分布
 
 **按答案类型（实际文件，test 自带 type，train_val 按题面推断并在 test 上 0 误差验证）：**
 
 | split | noul(Yes/No) | choice(MC) | score(L0–L4) | 合计 |
 |---|---|---|---|---|
-| train | 112,322 | 47,798 | 7,973 | 168,093 |
-| val | 36,926 | 15,702 | 2,547 | 55,175 |
+| train | 112,336 | 47,799 | 7,974 | 168,109 |
+| val | 36,928 | 15,702 | 2,547 | 55,177 |
 | test | 37,925 | 16,210 | 2,690 | 56,825 |
 | 合计 | 187,189 | 79,711 | 13,211 | 280,111 |
 
@@ -51,57 +53,54 @@
 
 ---
 
-## 3. Organ / Disease 分布（需求 3）
+## 3. Organ / Disease 分布
 
 **Organ（实际文件只剩 8 个；spleen/pancreas/lymph/prostate 四个「退化 2 选项」器官整族移除）：**
-liver 12,683 / lower(胸腔下部) 9,543 / gastrointestinal 8,140 / kidneys 7,842 /
+liver 12,684 / lower(胸腔下部) 9,543 / gastrointestinal 8,140 / kidneys 7,842 /
 musculoskeletal 6,981 / peritoneal 6,398 / vasculature 5,486 / gallbladder 2,940。
 
-**Finding（30 病种，合计 174,077；pos 65,184 = 37.4% / neg 108,893）：**
+**Finding（30 病种，合计 174,093；pos 65,189 = 37.4% / neg 108,904）：**
 
 | disease | tot | pos | neg | | disease | tot | pos | neg |
 |---|---|---|---|---|---|---|---|---|
-| gallstones | 15,085 | 1,985 | 13,100 | | free_air | 5,997 | 579 | 5,418 |
-| atelectasis | 12,271 | 11,720 | 551 | | abdominal_aortic_aneurysm | 5,784 | 219 | 5,565 |
-| renal_hypodensities | 11,929 | 5,630 | 6,299 | | hepatic_steatosis | 4,898 | 2,646 | 2,252 |
-| surgically_absent_gallbladder | 11,689 | 577 | 11,112 | | lymphadenopathy | 4,856 | 979 | 3,877 |
-| bowel_obstruction | 11,297 | 564 | 10,733 | | ascites | 3,476 | 2,577 | 899 |
-| hydronephrosis | 10,615 | 935 | 9,680 | | fracture | 3,194 | 1,345 | 1,849 |
-| biliary_ductal_dilation | 10,040 | 2,625 | 7,415 | | submucosal_edema | 3,126 | 1,667 | 1,459 |
-| renal_cyst | 9,247 | 8,086 | 1,161 | | appendicitis | 2,956 | 133 | 2,823 |
-| metastatic_disease | 8,659 | 792 | 7,867 | | pancreatic_atrophy | 2,933 | 1,695 | 1,238 |
-| anasarca | 8,409 | 1,465 | 6,944 | | cardiomegaly | 1,868 | 792 | 1,076 |
-| pleural_effusion | 8,160 | 3,809 | 4,351 | | coronary_calcification | 1,776 | 1,644 | 132 |
-| atherosclerosis | 7,656 | 7,264 | 392 | | hiatal_hernia | 1,690 | 1,650 | 40 |
-| | | | | | osteopenia | 1,627 | 1,023 | 604 |
-| | | | | | splenomegaly | 1,601 | 876 | 725 |
-| | | | | | hepatomegaly | 1,467 | 425 | 1,042 |
-| | | | | | thrombosis | 869 | 707 | 162 |
-| | | | | | prostatomegaly | 659 | 650 | 9 |
-| | | | | | aortic_valve_calcification | 243 | 125 | 118 |
+| gallstones | 15,087 | 1,985 | 13,102 | | lymphadenopathy | 4,857 | 979 | 3,878 |
+| atelectasis | 12,272 | 11,721 | 551 | | ascites | 3,476 | 2,577 | 899 |
+| renal_hypodensities | 11,930 | 5,631 | 6,299 | | fracture | 3,194 | 1,345 | 1,849 |
+| surgically_absent_gallbladder | 11,689 | 577 | 11,112 | | submucosal_edema | 3,126 | 1,667 | 1,459 |
+| bowel_obstruction | 11,298 | 564 | 10,734 | | appendicitis | 2,956 | 133 | 2,823 |
+| hydronephrosis | 10,616 | 935 | 9,681 | | pancreatic_atrophy | 2,933 | 1,695 | 1,238 |
+| biliary_ductal_dilation | 10,041 | 2,625 | 7,416 | | cardiomegaly | 1,869 | 792 | 1,077 |
+| renal_cyst | 9,248 | 8,087 | 1,161 | | coronary_calcification | 1,776 | 1,644 | 132 |
+| metastatic_disease | 8,660 | 793 | 7,867 | | hiatal_hernia | 1,690 | 1,650 | 40 |
+| anasarca | 8,409 | 1,465 | 6,944 | | osteopenia | 1,627 | 1,023 | 604 |
+| pleural_effusion | 8,162 | 3,810 | 4,352 | | splenomegaly | 1,601 | 876 | 725 |
+| atherosclerosis | 7,657 | 7,264 | 393 | | hepatomegaly | 1,467 | 425 | 1,042 |
+| free_air | 5,998 | 579 | 5,419 | | thrombosis | 869 | 707 | 162 |
+| abdominal_aortic_aneurysm | 5,784 | 219 | 5,565 | | prostatomegaly | 659 | 650 | 9 |
+| hepatic_steatosis | 4,899 | 2,646 | 2,253 | | aortic_valve_calcification | 243 | 125 | 118 |
 
 （逐 split 的 organ/disease/pos 明细见 `final_stats.json`。）
 
 ---
 
-## 4. Label verification 流程（需求 4）
+## 4. Label verification 流程
 
 1. **规则打标**（rule_v4）：从报告器官段抽 finding 极性 / organ 最显著异常 / score / side / triage。出厂 733,452 题。
 2. **双基座 LLM 盲审**：qwen32b=Qwen3-32B、phi4=Phi-4，对去重后的器官段文本单元（tid）独立投票。
 3. **第三读者仲裁**：qwen38=**Qwen3.8-27B**（不是 8B），仅对「一票 S」平票集补判。
-4. **Gate V2 = 三读者 ≥2 票 Support** 才保留。organ 自 2026-10-12 吃自己的三票；triage 2026-10-15 并入。
+4. **Gate V2 = 三读者 ≥2 票 Support** 才保留。organ 族吃自己的三票；triage 并入同一流程。
 5. **implied negative 也过三读者**：「没提⇒没有」的隐含阴性用**中性模板**重问（避免诱导性 yes/no），
-   同样由 qwen32b/phi4（`out_review_neutral_bind`）+ qwen38（`out_review_neutral_third_bind`）三读者判，
+   同样由 qwen32b/phi4 + qwen38 三读者判（中性模板批次），
    走**同一个 ≥2/3 闸**，再叠加**逐绑定 ≤20% 反对闸**；回收者改标 `implied_negative_v2`。
-   （audit 批次里这些行 readers=None 只是 assemble 没去 neutral_bind 取票，不是没审。）
+   （审计批次里这些行 readers=None 只是汇总时没去中性模板批次取票，不是没审。）
 6. `organ_backed_negative`：器官段「Normal」背书的 finding 阴性，单独打标。
 7. **发布组装**：在保留集上剔除 `organ_backed_negative` finding、移除 4 个退化 organ、
    下采样 organ `no_abnormality`（保留集里占 81%，平凡基线过高），并纳入 newq ⇒ 280,111。
-8. **人工抽检**：见 §6。
+8. **人工抽检**：见第 6 节。
 
 ---
 
-## 5. LLM reader consistency threshold（需求 5）
+## 5. LLM reader consistency threshold
 
 - **主闸 V2：3 读者 ≥2 票 Support**（两票制，非相关系数阈值）。
 - **implied_negative_v2 附加闸：逐绑定反对率 ≤20%**。
@@ -109,7 +108,7 @@ musculoskeletal 6,981 / peritoneal 6,398 / vasculature 5,486 / gallbladder 2,940
 
 **读者同意率 / 分歧 / 第三读者裁决（实测账）**
 
-IID（全族，读者核验阶段；源 `out_review/third_reader_results.md`、`cross_reader*.md`）：
+IID（全族，读者核验阶段）：
 - 两基座读者都认规则、无需裁决：**333,202 items**。
 - finding 族同意率 **96.0%**（82,836 条双判文本里 79,494 都认）；读者间一致 **97.8%，κ=0.955**。
   organ 族较难：都认 73,588/110,375=66.7%，读者间一致 86.6%，κ=0.826。
@@ -123,9 +122,9 @@ OOD（the external OOD cohort，613 条审计）：
 
 ---
 
-## 6. Human audit sample size（需求 6）
+## 6. Human audit sample size
 
-- **IID：400 条**（`out_iid_audit400/`，seed=20261115，从清洗保留集 keep=1 随机抽）：
+- **IID：400 条**（从清洗保留集 keep=1 随机抽）：
   **388 OK / 12 WEAK / 0 WRONG**（错误率 0%，WEAK 3.0%）。
   12 WEAK = 7 organ 选项集覆盖不足 + 3 证据混合/含糊 + 2 读者边界分歧；无标签错误。
   （注：抽检对象是清洗保留集；发布文件在其上再做 organ 下采样/去退化器官并加 newq。）
@@ -134,9 +133,9 @@ OOD（the external OOD cohort，613 条审计）：
 
 ---
 
-## 7. 丢弃问题比例（需求 7）
+## 7. 丢弃问题比例
 
-**清洗闸（label verification 阶段）**：出厂 733,452 → keep=1 395,971 / keep=0 337,481，**丢弃率 46.0%**。
+**清洗闸（label verification 阶段，上游）**：出厂 733,452 → keep=1 395,971 / keep=0 337,481，**丢弃率 46.0%**。
 
 | keep=0 原因 | n |
 |---|---|
@@ -152,10 +151,11 @@ OOD（the external OOD cohort，613 条审计）：
 
 **发布组装再过滤**：keep=1 395,971 → 发布 280,111（剔 organ_backed_negative finding 39,919、
 移除 4 退化 organ、下采样 organ no_abnormality；另纳入 newq 26,553 及新增项）。
+发布名单即仓库根 `question_keep.tsv` / `newq_keep.tsv`，与发布文件逐条对账一致（见第 1 节）。
 
 ---
 
-## 8. OOD 与 IID 的分布差异（需求 10）
+## 8. OOD 与 IID 的分布差异
 
 | 维度 | IID（the source cohort，实际文件） | OOD（the external OOD cohort） |
 |---|---|---|
@@ -175,9 +175,3 @@ OOD（the external OOD cohort，613 条审计）：
   OOD 富集病理（lymphadenopathy 151 / renal_cyst 123 / renal_hypodensities 109 / ascites 98 / splenomegaly 92）。
 - OOD 用合并器官组 + 整图回退（lymph/peritoneal/prostate 无类目→整图）；IID 逐器官绑定。
 - **泄漏约束**：OOD gold 不进拟合、OOD 读出不驱动选模，仅预测。
-
----
-
-### 仍需钉版（勿擅自写死）
-1. OOD 总数：当前冻结 test=2,055；历史 2577/2823 未钉。
-2. caption「24 findings」与 30 finding 病种 / 21 scored 的口径对齐。

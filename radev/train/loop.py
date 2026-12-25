@@ -1,17 +1,17 @@
-"""训练 / 评估 / 地板：`python -m radev train {train,eval,floors} …`（plan 步骤 5、6）。
+"""训练 / 评估 / 地板：`python -m radev train {train,eval,floors} …`。
 
 三条子命令共用同一套构建路径：
 
 * `train` —— bf16 前向 + 梯度累积 + AdamW + 检查点续跑 + `--limit` 干跑。
-  一序列一题、study 级 shuffle（`StudyShuffledSampler`）；loss 走 `JevModel.forward()`
+  一序列一题、study 级 shuffle（`StudyShuffledSampler`）；loss 走 `RadevModel.forward()`
   （teacher forcing，见 model.py 的两条路径说明）。
 * `eval` —— 载回检查点，**报数只走 `score_exact()`**（逐候选前缀的精确分数），
   metrics.py 算逐题指标，并按 floor.py 的 ①② 两地板做 McNemar 判定。
 * `floors` —— 只算 ①② 两级地板（零训练），落 `floors.json`。
 
-run_info.json（plan §6 第 9 条）记：rules 白名单、缓存目录与编码器身份、LLM 路径与
+run_info.json 记：rules 白名单、缓存目录与编码器身份、LLM 路径与
 廉价身份（config.json 的 sha256 + 权重字节数）、projector 形状、feats 模式（**zeros 是
-冒烟模式，写明「不许报数」**）、`--feats live` 时视觉前端的身份（a17：encoder_identity /
+冒烟模式，写明「不许报数」**）、`--feats live` 时视觉前端的身份（encoder_identity /
 ckpt sha256 / 张量数 / 是否见过 the source training cohort）、n_vis、`--limit`、命令行。
 """
 from __future__ import annotations
@@ -35,9 +35,9 @@ from . import floor as FL
 from . import metrics as M
 from . import pack
 from . import radar_encoder as RE
-from .dataset import (DEFAULT_NEWQ_DIR, FINDING_RULES, JevDataset,
+from .dataset import (DEFAULT_NEWQ_DIR, FINDING_RULES, RadevDataset,
                       StudyShuffledSampler, resolve_cache, select_vis_tokens)
-from .model import JevModel
+from .model import RadevModel
 from .radar_encoder import N_ORGANS
 from .visual_frontend import DEFAULT_ROOT as DEFAULT_VISUAL_ROOT
 
@@ -48,7 +48,7 @@ DEFAULT_ORGAN_MAP = os.path.join(config.ROOT, 'organ_map.tsv')
 def _load_organ_map(path, *, need=True):
     """`organ_map.tsv` -> ({题名: [器官名]}, sha256, 行数)。空组 = `[]`（要进 dict）。
 
-    `need=False`（off 臂）：文件不在返回 (None, None, 0)，不拦路 —— off 臂从不查表。
+    `need=False`（off 配置）：文件不在返回 (None, None, 0)，不拦路 —— off 配置从不查表。
     表内器官名必须 ∈ `radar_encoder.ORGANS`：名字在别处的表会静默错位（查不到的行
     变成 no_box，而不是报错），所以在这里当场拒。
     """
@@ -136,7 +136,7 @@ def _build_frontend(args, dev):
     """`--feats live` -> 一个进程一份冻结塔（`VisualFrontend`）；其余模式 None。
 
     身份（`--encoder`）在这里只声明一次，dataset / projector / run_info 都从它取值 ——
-    「第 37 槽存在吗」只能是身份的属性，不能是三处各自的默认值（a15/a17）。
+    「第 37 槽存在吗」只能是身份的属性，不能是三处各自的默认值。
     """
     if args.feats != 'live':
         return None
@@ -154,8 +154,8 @@ def _build_frontend(args, dev):
 
 
 def _build_sfrontend(args):
-    """B 支的第二条通路：`--slices N>0` 建一个 `SliceFrontend`（读宿主自己的 processor），
-    `0` = 只走 RADAR 一条通道（A 支）。
+    """第二条视觉通路：`--slices N>0` 建一个 `SliceFrontend`（读宿主自己的 processor），
+    `0` = 只走 RADAR 一条通道。
 
     宿主路径就是 `--llm`：processor 的 patch/merge/mean-std 与权重同源，指两个目录会得到
     「grid 与占位数不一致」的序列 —— 所以这里不开第二个入口参数。
@@ -186,7 +186,7 @@ def _has_whole(args, frontend):
 def _proj_geom(args, frontend):
     """(projector 的 n_organs, has_whole, 序列里的视觉 token 数)。
 
-    `_has_whole` 给的是**缓存里有几行**，`--vis-tokens` 决定**其中哪几行进序列**（A3/A4）：
+    `_has_whole` 给的是**缓存里有几行**，`--vis-tokens` 决定**其中哪几行进序列**（whole/organs）：
     去整图 ⇒ projector 建成 36 槽（`has_whole=False`），只整图 ⇒ 建成 1 槽
     （`n_organs=0, has_whole=True`）。model 与 dataset 必须各自调用后得到同一个数 ——
     两边都走 `dataset.select_vis_tokens` 这一份实现，`_check_rows` 才是事后核对而不是
@@ -209,11 +209,11 @@ def _build_model(args, tok, frontend=None):
     vt = str(getattr(args, 'vis_tokens', 'all') or 'all')
     oi = str(getattr(args, 'organ_index', 'on'))
     if oi not in ('on', 'off'):
-        raise SystemExit(f"--organ-index={oi} 只能是 on/off（off = A1：槽位身份嵌入换成"
+        raise SystemExit(f"--organ-index={oi} 只能是 on/off（off = 去解剖索引：槽位身份嵌入换成"
                          '一个共享向量，配套 --slot-perm 打乱行序）')
     index = (oi != 'off')
     if not index and bool(getattr(args, 'pure2d', False)):
-        raise SystemExit('--organ-index off 与 --pure2d 不合：纯 2D 臂的 projector 不进计算图，'
+        raise SystemExit('--organ-index off 与 --pure2d 不合：纯 2D 配置的 projector 不进计算图，'
                          '索引对它本来就不存在')
     fp = int(getattr(args, 'fusion_pool', 0) or 0)
     o2d = bool(getattr(args, 'organ2d', False))
@@ -225,7 +225,7 @@ def _build_model(args, tok, frontend=None):
     oa = bool(getattr(args, 'organ_acquire', False))
     if oa and not oev:
         raise SystemExit('--organ-acquire 要 --organ-evidence：获取动作掩的是证据槽，'
-                         '没有证据臂就没有可获取的东西（JevModel.__init__ 也有这条不变量，'
+                         '没有证据分支就没有可获取的东西（RadevModel.__init__ 也有这条不变量，'
                          '这里在读宿主权重之前先拦）')
     if vt == 'whole':
         bad = [n for n, v in ((' --organ-evidence', oev), ('--organ2d', o2d),
@@ -237,19 +237,19 @@ def _build_model(args, tok, frontend=None):
         if str(getattr(args, 'organ_slots', 'on')) == 'off':
             bad.append('--organ-slots off')
         if bad:
-            raise SystemExit('--vis-tokens whole（A3：序列里只有那一个整图 token）与 '
+            raise SystemExit('--vis-tokens whole（序列里只有那一个整图 token）与 '
                              + ' / '.join(bad) + ' 不合 —— 留着它们「一个 token」就是假的')
     elif vt not in ('all', 'organs'):
-        raise SystemExit(f'--vis-tokens={vt} 只能是 all / organs（A4）/ whole（A3）')
+        raise SystemExit(f'--vis-tokens={vt} 只能是 all / organs / whole')
     if vt == 'organs' and str(getattr(args, 'organ_slots', 'on')) == 'off':
         raise SystemExit('--vis-tokens organs 与 --organ-slots off 不合：后者序列里一个 3D 槽'
                          '都没有（3D 只作融合 K/V），选哪几行无从谈起')
     if evnb and not oev:
         raise SystemExit('--evidence-no-box 要 --organ-evidence：它放宽的正是证据 token 的 '
-                         'K/V 归属，没有证据臂就没有可放宽的东西（无归属的器官池化是 '
-                         '--fusion-pool，另一条臂）')
+                         'K/V 归属，没有证据分支就没有可放宽的东西（无归属的器官池化是 '
+                         '--fusion-pool，另一个配置）')
     if args.tiny:
-        model = JevModel.tiny(tok, n_organs=pn, has_whole=phw,
+        model = RadevModel.tiny(tok, n_organs=pn, has_whole=phw,
                               vl=bool(args.slices), fuse=bool(args.fuse), pool=fp,
                               organ2d=o2d, evidence=oev, route=rt, route_visual=rv,
                               route_perorgan=rp, ev_nobox=evnb, index=index, acquire=oa)
@@ -259,9 +259,9 @@ def _build_model(args, tok, frontend=None):
     else:
         if not args.llm:
             raise SystemExit('真训练必须给 --llm <模型目录>'
-                             '（Qwen3.5-*；A/B 两支同一宿主，A 支只是不喂切片；'
+                             '（Qwen3.5-*；两条通路同一宿主，RADAR 单通道只是不喂切片；'
                              '或 --tiny 走 CPU 冒烟）')
-        model = JevModel.from_pretrained(args.llm, n_organs=pn,
+        model = RadevModel.from_pretrained(args.llm, n_organs=pn,
                                          dtype=args.dtype, freeze_llm=args.freeze_llm,
                                          attn_implementation=args.attn or None,
                                          has_whole=phw, fuse=bool(args.fuse),
@@ -288,7 +288,7 @@ def _n_vis(args):
 
 
 def _json_path(args, prompt_only):
-    """训练/评估各自的数据面。`None` = 退回内部题面（keep TSV + out_v3）。"""
+    """训练/评估各自的数据面。`None` = 退回内部题面（keep TSV + 源记录）。"""
     return getattr(args, 'eval_json' if prompt_only else 'train_json', None)
 
 
@@ -311,7 +311,7 @@ def _dataset(tok, split, args, *, prompt_only=False, n_vis=None, frontend=None,
              sfrontend=None, ph_id=None, organ_map=None, ev_ph_id=None):
     nv = n_vis if n_vis is not None else _n_vis(args)
     need_feats = (nv != 0) or bool(getattr(args, 'fuse', False))
-    ds = JevDataset(tok, split, tuple(args.rules.split(',')),
+    ds = RadevDataset(tok, split, tuple(args.rules.split(',')),
                     keep_tsv=args.keep_tsv, newq_keep=args.newq_keep,
                     newq_dir=DEFAULT_NEWQ_DIR,
                     cache_root=args.cache_root, cache_sha12=args.cache_sha12,
@@ -339,18 +339,18 @@ def _dataset(tok, split, args, *, prompt_only=False, n_vis=None, frontend=None,
 
 
 def _check_infer_form(args, ds):
-    """A2 的两道闸：缓存的**推理形态**要与声明的身份一致，几何列要与切片同坐标系。
+    """去滑窗形态的两道闸：缓存的**推理形态**要与声明的身份一致，几何列要与切片同坐标系。
 
     第一道（identity ↔ cache）：`radar_ft` 与 `radar_ft_nowin` 用的是**同一份权重**
     —— basename / sha256 / 张量数三件核对对它们给不出任何区分，能区分的只有缓存 meta
     里的 `infer_form`。指错根目录不会炸形状（36+1 行、256 维、L2 归一化全都合法），
-    只会让「不跑滑窗」这条臂读着跑过滑窗的向量出数，所以必须在装载期拒。
+    只会让「不跑滑窗」这条配置读着跑过滑窗的向量出数，所以必须在装载期拒。
 
     第二道（geom_frame ↔ box 消费方）：nowin 的 mask 来自 `load_and_prepare_whole`
     定形的那一卷，而切片缓存读的是 `load_and_prepare`（非零区 crop + pad，逐卷变尺寸）
     那一卷 —— 拿后者的层号去配前者的 box，等于每个器官的证据都来自别人的位置。
     正解是编码时 `cache.py --geom-from-root` 把窗口那份几何列搬进 nowin 缓存
-    （`geom_frame='window'`）；没搬就是 live 现算或忘了搬，此时只允许跑不读 box 的臂。
+    （`geom_frame='window'`）；没搬就是 live 现算或忘了搬，此时只允许跑不读 box 的配置。
     """
     if ds.feats_mode == 'cache' and ds.meta.get('encoder_identity'):
         want = RE.infer_form_of(args.encoder) if args.encoder in RE.ENCODER_IDENTITIES else None
@@ -359,7 +359,7 @@ def _check_infer_form(args, ds):
                 f'--encoder={args.encoder} 的推理形态是 {want}，但缓存 '
                 f'{ds.shard_dir} 的 meta 写的是 {ds.infer_form} —— 同一份权重、'
                 '两种喂法，特征不是同一个函数（形状合法，语义错位）。'
-                'A2 请配 --cache-root 指向 nowin 那份缓存；跑主臂请把 --encoder 改回 radar_ft')
+                '去滑窗形态请配 --cache-root 指向 nowin 那份缓存；跑基线请把 --encoder 改回 radar_ft')
     reads_box = (bool(getattr(args, 'organ_evidence', False))
                  or bool(getattr(args, 'organ2d', False))
                  or str(getattr(args, 'organ_crop', 'off')) != 'off')
@@ -372,7 +372,7 @@ def _check_infer_form(args, ds):
             f'缓存的几何列（organ_box / organ_zprof）在 {ds.geom_frame} 坐标系里，'
             f'而 {joined} 要按层号取切片区 —— 切片缓存读的是 load_and_prepare '
             "那卷（非零区 crop + pad），两者不同源：box 框到的层不是证据所在的那几层。"
-            'A2 的缓存要用 `cache.py run --geom-from-root <滑窗缓存根>` 重刷，'
+            '去滑窗形态的缓存要用 `cache.py run --geom-from-root <滑窗缓存根>` 重刷，'
             '把窗口那份 organ_box/organ_zprof/sizes/sag_voxels 搬过来（geom_frame=window）')
 
 
@@ -384,13 +384,13 @@ def _check_rows(model, ds):
 
 
 def _check_slot_ablation(ds, who):
-    """A1 的槽序置换 / A3 的单槽与「按器官名查 `has_feat` 行号」那套视图不可叠加。
+    """去解剖索引的槽序置换 / whole 的单槽与「按器官名查 `has_feat` 行号」那套视图不可叠加。
 
     `views.py` 的 target/distractor/blind/keep-bound 都是**在 npz 行序上**翻 `has_feat`
-    （`load_organ_bindings` 返回 `RE.ORGANS.index`），而 A1 之后「第 20 行是肝」不再成立：
+    （`load_organ_bindings` 返回 `RE.ORGANS.index`），而打乱槽序之后「第 20 行是肝」不再成立：
     叠加的结果不是报错，是遮住另一批器官 —— 读数会安静地变成另一个反事实的数。
-    这四条消融臂都跑 `--loss combined`，所以这里宁可拒也不接。真要那条组合臂，
-    改法是让 views 走 `JevDataset._rows_of`（尚未做）。
+    这组消融都跑 `--loss combined`，所以这里宁可拒也不接。真要那条组合配置，
+    改法是让 views 走 `RadevDataset._rows_of`（尚未做）。
     """
     vt = getattr(ds, 'vis_tokens', 'all')
     if getattr(ds, 'slot_perm', 0):
@@ -398,7 +398,7 @@ def _check_slot_ablation(ds, who):
                          '（`RE.ORGANS.index`），置换后遮的就不是绑定器官了。要么关掉这一侧的'
                          ' --slot-perm，要么先把 views.py 改成走 dataset 的逆映射')
     if vt == 'whole':
-        raise SystemExit(f'{who} 与 --vis-tokens whole 不合：A3 的序列里只有一个整图 token，'
+        raise SystemExit(f'{who} 与 --vis-tokens whole 不合：whole 的序列里只有一个整图 token，'
                          '没有「绑定器官的那几行」可供视图增删')
 
 
@@ -426,13 +426,13 @@ def _check_racd(args, ds):
     if args.racd_lam_blind > 0 and not args.racd_blind:
         raise SystemExit(f'--racd-lam-blind={args.racd_lam_blind} >0 但没开 --racd-blind ⇒ '
                          '批次里一个 blind 槽都没有，这一项恒 0（前向不报错，跑完是一条'
-                         '「什么也没训」的曲线，与 λ_corr=0 的 GRPO 臂同一种废臂）')
+                         '「什么也没训」的曲线，与 λ_corr=0 的 GRPO 配置同一种废配置）')
     if args.racd_blind and args.racd_views < 3:
         raise SystemExit(f'--racd-blind 要 --racd-views>=3（收到 {args.racd_views}）—— '
                          '盲视图恒占最后一槽，剩下的至少要是 full 与 target 两端')
     if args.racd_blind and not args.racd_mask_whole \
             and int(ds.n_vis) == int(ds.n_organs) + 1:
-        raise SystemExit('--racd-blind 要 --racd-mask-whole 一起开：这条臂序列里有第 37 个'
+        raise SystemExit('--racd-blind 要 --racd-mask-whole 一起开：这条配置序列里有第 37 个'
                          f'整图槽（n_vis={int(ds.n_vis)} == n_organs+1），不遮它的话盲视图'
                          '仍带 whole_feat ⇒ c_full − c_blind 量到的是泄漏，不是语言先验')
     if args.racd_m_blind < 0:
@@ -444,19 +444,19 @@ def _check_racd(args, ds):
                          '4 卡分配）')
     if args.racd_lam_cal > 0 and args.racd_cal_mode == 'pi' and not args.racd_prior_table:
         raise SystemExit('--racd-cal-mode=pi 要 --racd-prior-table：没有逐题 π_q，v(π_q) 无从'
-                         '算起。静默退回 flat 会让 armH 变成「armG 换了个名字」——损失照算、'
+                         '算起。静默退回 flat 会让分带加权变成「等权换了个名字」——损失照算、'
                          '曲线照降、eval 指标照出，事后完全查不出来')
     if args.racd_lam_cal <= 0 and args.racd_cal_mode == 'pi':
         raise SystemExit('--racd-cal-mode=pi 但 --racd-lam-cal=0 ⇒ cal 项恒 0：这一项没点火，'
-                         '跑出来是 armF 的复跑。要么给 λ，要么把 mode 留 flat')
+                         '跑出来就是 λ_cal=0 基线的复跑。要么给 λ，要么把 mode 留 flat')
     if args.racd_cal_pi_hi < args.racd_cal_pi_lo:
         raise SystemExit(f'--racd-cal-pi-hi={args.racd_cal_pi_hi} < '
                          f'--racd-cal-pi-lo={args.racd_cal_pi_lo} —— 带是空集，等于「只在带外'
                          '加权」，方向反了')
     if not (0.0 < args.racd_cal_pi_w <= 1.0):
         raise SystemExit(f'--racd-cal-pi-w={args.racd_cal_pi_w} 要落在 (0,1] —— 设 0 等于把带外'
-                         '行从这一项里摘干净：armH 相对 armF 就不止差「加权方式」一项，还差了'
-                         'batch 构成，两条臂不再是单因子对照')
+                         '行从这一项里摘干净：分带加权相对等权基线就不止差「加权方式」一项，还差了'
+                         'batch 构成，两个配置不再是单因子对照')
     if args.racd_cal_warm < 0:
         raise SystemExit(f'--racd-cal-warm={args.racd_cal_warm} < 0 —— 点火窗口为负，ramp 会'
                          '从第 1 步就往回退')
@@ -467,11 +467,11 @@ def _check_racd(args, ds):
 
 def _check_grpo(args, ds):
     """`--loss grpo` 的接线核对。全部在开训前拦 —— 这些错都不会在前向报错，
-    只会让跑完的曲线不代表它声称代表的那个臂。
+    只会让跑完的曲线不代表它声称代表的那个配置。
 
     多视图那部分前提与 `_check_racd` 完全一样（视图靠翻 `has_feat` 造），但**只在
     `λ_corr>0` 时才需要**：RAC 的 rank 轴（组内不同 rollout 之间）是单视图的，
-    纯 rank 臂不必付 M 倍前向。
+    纯 rank 配置不必付 M 倍前向。
     """
     if args.grpo_samples < 2:
         raise SystemExit(f'--grpo-samples={args.grpo_samples} < 2 —— 组内归一化至少要两个'
@@ -487,7 +487,7 @@ def _check_grpo(args, ds):
     if args.grpo_w_task == 0 and args.grpo_lam_rank <= 0 and args.grpo_lam_corr <= 0:
         raise SystemExit('--grpo-w-task=0 且 λ_rank=λ_corr=0 ⇒ r̃≡0 ⇒ 每组 sd=0 ⇒ adv≡0，'
                          'pg 零梯度：700 步烧完只会得到一条「RL 没动」的空读数，'
-                         '分不清是机制无效还是臂压根没配起来。要纯整形就把 λ_corr 设非零')
+                         '分不清是机制无效还是配置压根没配起来。要纯整形就把 λ_corr 设非零')
     if args.grpo_beta > 0 and not (args.grpo_ref or args.init_from):
         raise SystemExit('--grpo-beta>0 要一个参考策略：给 --grpo-ref <SFT ckpt>。'
                          '续跑时 --init-from 必须丢掉（它会把 RL 段的进度覆盖回 SFT 起点），'
@@ -520,7 +520,7 @@ def _check_grpo(args, ds):
     if args.grpo_view_weight == 'grounded':
         if not (args.grpo_lam_corr > 0 or args.grpo_balance == 'group'):
             raise SystemExit('--grpo-view-weight grounded 要多视图批次：加 --grpo-balance group '
-                             '（或 --grpo-lam-corr>0）—— 单视图臂不套 MultiViewDataset，'
+                             '（或 --grpo-lam-corr>0）—— 单视图配置不套 MultiViewDataset，'
                              '批次里压根没有 blind 槽')
         if not args.racd_blind:
             raise SystemExit('--grpo-view-weight grounded 要 --racd-blind：它拿 blind 槽当'
@@ -529,7 +529,7 @@ def _check_grpo(args, ds):
             raise SystemExit(f'--grpo-view-weight grounded 要 --racd-views>=3（收到 '
                              f'{args.racd_views}）—— blind 恒占最后一槽，剩下至少 full+target')
         if not args.racd_mask_whole and int(ds.n_vis) == int(ds.n_organs) + 1:
-            raise SystemExit('--grpo-view-weight grounded 要 --racd-mask-whole：这条臂有第 37 '
+            raise SystemExit('--grpo-view-weight grounded 要 --racd-mask-whole：这条配置有第 37 '
                              f'个整图槽（n_vis={int(ds.n_vis)}==n_organs+1），blind 不遮它'
                              '量到的是泄漏不是语言先验（同 racd blind 闸）')
 
@@ -552,7 +552,7 @@ def _check_dpo(args, ds):
                          'blind 恒占最后一槽，plan_views 至少给 full+target+blind 三槽；'
                          'dpo 读 full 与 blind，target 槽不进损失')
     if not args.racd_mask_whole and int(ds.n_vis) == int(ds.n_organs) + 1:
-        raise SystemExit('--loss dpo 要 --racd-mask-whole：这条臂有第 37 个整图槽'
+        raise SystemExit('--loss dpo 要 --racd-mask-whole：这条配置有第 37 个整图槽'
                          f'（n_vis={int(ds.n_vis)}==n_organs+1），blind 不遮它量到的是泄漏'
                          '不是语言先验（同 racd blind 闸）')
     if args.dpo_beta <= 0:
@@ -570,9 +570,9 @@ def _check_dpo(args, ds):
 def _check_evgrpo(args, ds):
     """`--loss evgrpo`（证据获取 RL）的接线核对，全部开训前拦。
 
-    与 grpo 的范式差：动作是**证据子集**不是答案候选，所以前提落在证据臂 + 获取头 +
+    与 grpo 的范式差：动作是**证据子集**不是答案候选，所以前提落在证据分支 + 获取头 +
     在场性掩码杠杆上，而不是多视图反事实。这些错都不在前向报错，只会让跑完的曲线
-    不代表它声称代表的那个臂。
+    不代表它声称代表的那个配置。
     """
     if args.ev_samples < 2:
         raise SystemExit(f'--ev-samples={args.ev_samples} < 2 —— 组内归一化至少要两个'
@@ -612,10 +612,10 @@ def _check_evgrpo(args, ds):
 
 
 def _grpo_info(args, samp_info, bind_info, n_views, mask_whole=False):
-    """run_info.json 的 `grpo` 块：这条臂的每一个 RL 旋钮都记下来（含哪些取自 RAC、
+    """run_info.json 的 `grpo` 块：这条配置的每一个 RL 旋钮都记下来（含哪些取自 RAC、
     哪些是本仓库自己定的），事后对不上账时能一眼看出是哪一项不同。
 
-    `n_views` / `mask_whole` 由调用点给**实际生效**的值：纯 rank 单视图臂（λ_corr=0 且
+    `n_views` / `mask_whole` 由调用点给**实际生效**的值：纯 rank 单视图配置（λ_corr=0 且
     balance=off）不套 MultiViewDataset，这时照抄 --racd-views / --racd-mask-whole 会在
     run_info 里留一个从没跑过的口径。
     """
@@ -671,7 +671,7 @@ def _kind3(rd, suf, fmt='{:.2f}'):
 def _grpo_extra(rd):
     """train_log 一行的 grpo 摘要。`rd` 是窗口均值，**键可能缺**（见 `_accum_diag`）。
 
-    `adv_nz` 是这条臂的命门：σ=0 的组零梯度，全对/全错的题白跑一趟前向。它掉下来就是
+    `adv_nz` 是这条配置的命门：σ=0 的组零梯度，全对/全错的题白跑一趟前向。它掉下来就是
     「课程饱和了」，不是「学不动了」。`gate_corr` 缺键 = 本窗口一组干净/退化对都没配上，
     这时打 0.000 会被读成「质量闸全程关着」，必须打 NA。
 
@@ -748,9 +748,9 @@ def _evgrpo_extra(rd):
 
 
 def _native_channel(args, tok, model):
-    """B 支的接线核对：宿主有塔、插槽 id 在词表内、器官槽换一个不撞的 id、塔按声明冻结。
+    """切片通路的接线核对：宿主有塔、插槽 id 在词表内、器官槽换一个不撞的 id、塔按声明冻结。
 
-    返回 `(sfrontend, ph_id, ev_ph_id)`；`--slices 0` 时 `(None, None, None)` = A 支一条
+    返回 `(sfrontend, ph_id, ev_ph_id)`；`--slices 0` 时 `(None, None, None)` = RADAR 单通道一条
     通道。`ev_ph_id` 只在 --organ-evidence 下非 None（第二个空闲占位 id）。
     这些都在序列成形之前查 —— 撞 id 的后果是两次 `masked_scatter` 互相覆盖，
     前向不报错；id 越界的后果要等到第一个 batch 才炸。
@@ -769,7 +769,7 @@ def _native_channel(args, tok, model):
         if str(getattr(args, 'organ_slots', 'on')) != 'off':
             raise SystemExit('--pure2d 要 --organ-slots off —— 纯 2D 序列里没有器官槽')
         if args.organ_crop != 'off':
-            raise SystemExit('--pure2d 与 --organ-crop 不合：裁剪臂读的是 3D 定位列')
+            raise SystemExit('--pure2d 与 --organ-crop 不合：裁剪配置读的是 3D 定位列')
         if args.freeze_llm:
             raise SystemExit('--pure2d 与 --freeze-llm 不合：projector 已冻、器官槽已关，'
                              '冻结 LLM 后没有任何可训参数 —— 直接全参微调请去掉 --freeze-llm')
@@ -812,8 +812,8 @@ def _native_channel(args, tok, model):
             raise SystemExit('--organ-evidence 要 --slices>0 —— 证据的 K/V 来自宿主塔'
                              '对切片的前向')
         if args.fuse:
-            raise SystemExit('--organ-evidence 与 --fuse 不合：两条臂都改器官段与切片段'
-                             '的耦合方式，叠加的语义没人定义过 —— 各自立项')
+            raise SystemExit('--organ-evidence 与 --fuse 不合：两个配置都改器官段与切片段'
+                             '的耦合方式，叠加的语义没人定义过 —— 各自独立')
         if args.feats == 'zeros':
             raise SystemExit('--organ-evidence 配 --feats zeros 只验流水线，不许报数'
                              '（zeros 没有 organ_box，区域归属恒空）')
@@ -856,7 +856,7 @@ def _native_channel(args, tok, model):
             raise SystemExit('--organ-crop 要 --slices>0 —— 切片流不存在时裁剪无物可裁')
         if args.feats == 'zeros':
             raise SystemExit('--organ-crop 配 --feats zeros 只验流水线，不许拿来报数'
-                             '（与 A 支同口径）—— 要冒烟用真缓存，或 live 的小规模 dry')
+                             '（与 RADAR 单通道同口径）—— 要冒烟用真缓存，或 live 的小规模 dry')
         if args.feats == 'live' and args.no_write_through:
             raise SystemExit('--organ-crop 配 --feats live --no-write-through：定位列'
                              '（organ_box / organ_zprof）不落盘、无处可读 —— 要么开 '
@@ -867,7 +867,7 @@ def _native_channel(args, tok, model):
                              '且融合也被拒，两条视觉通道全关 —— 那是 ① 级地板，跑 floors')
         if not args.fuse and not getattr(args, 'pure2d', False):
             raise SystemExit('--organ-slots off 必须配 --fuse：器官槽关掉后 3D 的唯一入口'
-                             '就是融合的 K/V，两个都不开 = 纯 2D 宿主基线（另一条臂，'
+                             '就是融合的 K/V，两个都不开 = 纯 2D 宿主基线（另一个配置，'
                              '请走 --pure2d）—— 对齐段（--freeze-llm）也会因为 projector '
                              '不进计算图而空转')
     sf = _build_sfrontend(args)
@@ -891,7 +891,7 @@ def _native_channel(args, tok, model):
         return None, None, None
     if not model.has_vision:
         raise SystemExit(f'--slices={args.slices} 要宿主自带视觉塔，但 --llm={args.llm} 是'
-                         '纯文本基座（config 没有 vision_config）—— B 支请指 pretrained/Qwen3.5-*')
+                         '纯文本基座（config 没有 vision_config）—— 切片通路请指 pretrained/Qwen3.5-*')
     vocab = model.llm.get_input_embeddings().weight.shape[0]
     if max(sf.img_ids) >= vocab:
         raise SystemExit(f'宿主的插槽 id {sf.img_ids} 有一个 >= 嵌入词表 {vocab} —— '
@@ -977,15 +977,15 @@ def _run_info(args, tok_path, model, llm_ident, ds_desc, extra=None, frontend=No
     if info['prompt_no_count']:
         info['notes'].append(
             '题面口径 = 无数量词：切片句一律是「You are given axial CT slices」'
-            '（导出文件仍含 32，装载时改写；训练/评估同路）。与已登记旧臂'
+            '（导出文件仍含 32，装载时改写；训练/评估同路）。与已登记旧配置'
             '（含「32」逐字段面）相差题面一个 token —— 跨口径不许直接对读数，'
-            '对照臂须同口径重跑或同口径重评。')
+            '对照配置须同口径重跑或同口径重评。')
     info['option_perm'] = int(getattr(args, 'option_perm', 0) or 0)
     if info['option_perm']:
         info['notes'].append(
             f'选项轮转 = seed {info["option_perm"]}：choice 题的选项描述按 '
             'sha256(seed, qid) 在字母位上轮转（字母/尾行/K 不变）。noul 与 score 不动。'
-            '与 seed 0 的臂相差 choice 题面 ⇒ 跨口径不许直接对读数。')
+            '与 seed 0 的配置相差 choice 题面 ⇒ 跨口径不许直接对读数。')
     info['organ_slots'] = str(getattr(args, 'organ_slots', 'on'))
     info['vis_tokens'] = str(getattr(args, 'vis_tokens', 'all') or 'all')
     info['organ_index'] = str(getattr(args, 'organ_index', 'on'))
@@ -995,22 +995,22 @@ def _run_info(args, tok_path, model, llm_ident, ds_desc, extra=None, frontend=No
         info['notes'].append(
             f'视觉 token 子集 = --vis-tokens {info["vis_tokens"]}：序列里 {nv} 个 3D token'
             f'（projector 建成 n_organs={pn}, has_whole={phw}）。'
-            + ('A4：整图 token 已去掉，organ_evidence 的整图回退支同时消失（无绑定题退回'
-               '器官向量本身，计 oev_no_whole_slot）—— 与主臂的差不止「少一行」，'
+            + ('organs：整图 token 已去掉，organ_evidence 的整图回退支同时消失（无绑定题退回'
+               '器官向量本身，计 oev_no_whole_slot）—— 与基线的差不止「少一行」，'
                '还差那一支回退。' if info['vis_tokens'] == 'organs' else
-               'A3：只剩那一个整图 token —— 切片通道、证据 token、融合、路由全关，'
-               '与主臂比是「1 个 vs 37 个 + 证据」的整体替换，不是单变量。')
-            + '对照臂 = 同参数 --vis-tokens all。')
+               'whole：只剩那一个整图 token —— 切片通道、证据 token、融合、路由全关，'
+               '与基线比是「1 个 vs 37 个 + 证据」的整体替换，不是单变量。')
+            + '对照配置 = 同参数 --vis-tokens all。')
     if info['organ_index'] == 'off' or info['slot_perm']:
         info['notes'].append(
-            f'A1（去解剖索引）= organ_index={info["organ_index"]} / slot_perm='
+            f'去解剖索引 = organ_index={info["organ_index"]} / slot_perm='
             f'{info["slot_perm"]}：'
             + ('身份嵌入 = 单个共享向量（可被 MLP 末层 bias 吸收 ⇒ 没有任何一列携带器官身份）'
                if info['organ_index'] == 'off' else '身份嵌入仍按槽位存在（未撤）')
             + ('；槽序按 study 由 sha256 置换（organ_box/zprof 跟随，按名查行走逆映射）'
                if info['slot_perm'] else '；槽序未打乱（固定行序 = 索引仍在）')
             + '。36 行向量、MLP、missing 占位一律未动 —— 撤的是索引，不是内容。'
-              '两半都在才是这条臂；对照臂 = 同参数 --organ-index on --slot-perm 0。')
+              '两半都在才是这条配置；对照配置 = 同参数 --organ-index on --slot-perm 0。')
     info['pure2d'] = bool(getattr(args, 'pure2d', False))
     info['train_json'] = getattr(args, 'train_json', None)
     info['eval_json'] = getattr(args, 'eval_json', None)
@@ -1030,7 +1030,7 @@ def _run_info(args, tok_path, model, llm_ident, ds_desc, extra=None, frontend=No
     info['grad_ckpt'] = bool(getattr(args, 'grad_ckpt', False))
     if info['grad_ckpt']:
         info['notes'].append(
-            'grad_ckpt=on：LLM 逐层梯度检查点（use_reentrant=False）。jjt_mllm 缺 '
+            'grad_ckpt=on：LLM 逐层梯度检查点（use_reentrant=False）。缺 '
             'fla/causal-conv1d，Qwen3.5 线性注意力的 torch 兜底实现反向中间量过大，'
             '不开会在 bs=1 下 OOM；装回 fla 后应以 --no-grad-ckpt 重跑对照。')
     if info['train_json'] and info['loss'] == 'ce':
@@ -1054,11 +1054,11 @@ def _run_info(args, tok_path, model, llm_ident, ds_desc, extra=None, frontend=No
             'mask': '按 stitched mask 的逐层器官体素剖面选层（平面全幅）',
         }[args.organ_crop]
         info['notes'].append(
-            f'器官裁剪臂（--organ-crop {args.organ_crop}）：{crop_desc}；对照=同参数 off。'
+            f'器官裁剪配置（--organ-crop {args.organ_crop}）：{crop_desc}；对照=同参数 off。'
             '读数为「器官先验（+高分辨率）」的合成增益，**不是**模型自主定位；无映射/组无'
-            '类目/卷缺定位列逐题回退 off 文件并计数（slice_stats.json）。mask 臂要求缓存'
+            '类目/卷缺定位列逐题回退 off 文件并计数（slice_stats.json）。mask 配置要求缓存'
             '有 organ_zprof 列，旧缓存缺列逐题回退 z 取层并计 mask_noprof。FUSE 与 '
-            'ORGAN_CROP 各自立项 —— 对照臂必须同参数')
+            'ORGAN_CROP 各自独立 —— 对照配置必须同参数')
     if sfrontend is not None:
         info['slice_frontend'] = sfrontend.describe()
         info['radar_slot_id'] = int(ph_id)
@@ -1072,14 +1072,14 @@ def _run_info(args, tok_path, model, llm_ident, ds_desc, extra=None, frontend=No
                 '第 37 槽/整图支路也不存在')
         else:
             info['notes'].append(
-                f'B 支：每题 {sfrontend.n_slices} 张切片走宿主原生塔（来自 RADAR 那一路预处理后的'
-                '体积：同一 ROI、同一窗），器官槽另占空闲 id —— 两条通道的消融必须各自立项，'
+                f'切片通路：每题 {sfrontend.n_slices} 张切片走宿主原生塔（来自 RADAR 那一路预处理后的'
+                '体积：同一 ROI、同一窗），器官槽另占空闲 id —— 两条通道的消融必须各自独立，'
                 '原生塔看到的是被 anisotropic resize 过的图，与自然图像预训练分布差得远')
     if getattr(args, 'fuse', False):
         info['notes'].append(
-            '融合臂（--fuse）：切片 token (Q) 对 36/37 器官向量 (K/V) 的交叉注意力，'
+            '融合配置（--fuse）：切片 token (Q) 对 36/37 器官向量 (K/V) 的交叉注意力，'
             '零初始化 ⇒ 初始恒等。与 FUSE=0 的对照必须同 rules/split/步数，'
-            '不然就是换了条臂在比')
+            '不然就是换了个配置在比')
     if info['fusion_pool']:
         info['notes'].append(
             f'器官条件池化（--fusion-pool {info["fusion_pool"]}）：{info["fusion_pool"]} 个'
@@ -1087,20 +1087,20 @@ def _run_info(args, tok_path, model, llm_ident, ds_desc, extra=None, frontend=No
             '序列里不再有逐片图像占位符 —— 3D token 占比从 ~3% 抬到与器官槽相当。'
             '整图槽不产生摘要（它不是器官），仍按原样进序列。摘要走 1D 位置（不再算 '
             'M-RoPE，切片网格与摘要数对不上）；两跳（--fuse）的对照 = 同参数不池化'
-            '（--fusion-pool 0），单跳（不带 --fuse）的对照 = 同参数不池化的裸切片臂或'
-            '题绑定证据 token 臂（--organ-evidence），按所立的那一格选。')
+            '（--fusion-pool 0），单跳（不带 --fuse）的对照 = 同参数不池化的裸切片配置或'
+            '题绑定证据 token 配置（--organ-evidence），按所立的那一格选。')
     if info['organ2d']:
         info['notes'].append(
-            '逐器官 2D 聚合臂（--organ2d）：切片 token 不进序列（序列保持 36/37 器官槽的 '
+            '逐器官 2D 聚合配置（--organ2d）：切片 token 不进序列（序列保持 36/37 器官槽的 '
             'direct3d 结构），宿主 2D 塔输出按 organ_box 空间归属聚到器官粒度，经零初始化'
             '门控残差（proj 无 bias + 逐槽 α=0）注入 projector 输出 —— 初始态与 organ-only '
             '逐位相等，训练后 α 的分布直接回答「2D 有没有用」。归属是几何的（organ_box），'
             '不是学习式注意力（--fusion-pool 实测 AUC≈0.5 的反面）。缺 organ_box 的卷逐题'
-            '回退 organ-only 并计数（slice_stats.json 的 o2d_no_box）。对照臂 = 同参数 '
+            '回退 organ-only 并计数（slice_stats.json 的 o2d_no_box）。对照配置 = 同参数 '
             '不 --organ2d。')
     if info['organ_evidence']:
         info['notes'].append(
-            '器官区域证据 token 臂（--organ-evidence）：题绑定器官（organ_map）的 organ_box '
+            '器官区域证据 token 配置（--organ-evidence）：题绑定器官（organ_map）的 organ_box '
             '区域切片 token 经零初始化 cross-att 得一个证据 token，交错拼在对应器官槽之后'
             '（ev 占位用第二个空闲 id）—— 初始态证据 = 器官向量本身（拼接不是残差，器官槽'
             '不动）。区域空/缺 organ_box 的卷证据 token 退回器官向量并计数（slice_stats.json '
@@ -1108,59 +1108,59 @@ def _run_info(args, tok_path, model, llm_ident, ds_desc, extra=None, frontend=No
             'query=整图 projector 嵌入、K/V=该样本全部切片 token（无 box 限制），计数 '
             'oev_whole_fallback；编码器无整图槽（has_whole=False）时无处回退，维持 '
             'organ-only 并计数 oev_no_whole_slot。与 --fuse/--fusion-pool/--organ2d 互斥。'
-            '对照臂 = 同参数不 --organ-evidence。')
+            '对照配置 = 同参数不 --organ-evidence。')
     if info.get('evidence_no_box'):
         info['notes'].append(
-            '证据臂的**无几何归属**消融（--evidence-no-box）：证据 token 的个数、位置、'
+            '证据分支的**无几何归属**消融（--evidence-no-box）：证据 token 的个数、位置、'
             '交错方式、参数量、序列形状全部与 --organ-evidence 一致，唯一改动是绑定器官'
             '的 query 不再只看 organ_box 区域内的切片 token，而是看该样本**全部**切片 token'
-            '（与整图回退槽同一份 K/V，差别只剩 query）。零初始化 ⇒ step 0 与旗舰逐位相等，'
-            '差异从第一次更新起。它回答的是「旗舰那 0.8330 里，box 的几何归属占多少，'
+            '（与整图回退槽同一份 K/V，差别只剩 query）。零初始化 ⇒ step 0 与基线逐位相等，'
+            '差异从第一次更新起。它回答的是「基线那 0.8330 里，box 的几何归属占多少，'
             '多一组可训 cross-att 本身占多少」—— 无归属的注意力正是 --fusion-pool 实测 '
             'AUC≈0.5 的死因，所以这一格是有先验理由怀疑、仍要跑的对照。附带一处真差异：'
-            '默认臂里区域为空/缺 organ_box 的卷退回器官向量本身（计 oev_no_box），本臂'
-            '没有这个退路，那批题拿到的是真证据 token。对照臂 = 同参数 --organ-evidence '
+            '默认配置里区域为空/缺 organ_box 的卷退回器官向量本身（计 oev_no_box），本配置'
+            '没有这个退路，那批题拿到的是真证据 token。对照配置 = 同参数 --organ-evidence '
             '不 --evidence-no-box。')
     if info['organ_route']:
         if info['organ_route_visual']:
             info['notes'].append(
-                '题绑定器官**每器官视觉条件**软门控臂（--organ-route-visual）：把标量 gamma '
+                '题绑定器官**每器官视觉条件**软门控配置（--organ-route-visual）：把标量 gamma '
                 '换成每器官一个权重 a_k = bias_k + proj_k·v_k/√D，再走同一个均值居中门控 '
                 'scale=1+tanh(a_k)·(m−mean m)，并对 Δ 再做一次样本内去均值（36 个 scale 均值'
                 '恒 1）。bias_k 是器官静态先验，proj_k·v_k 让同一器官在不同图上拿到不同权重；'
                 'bias/proj 零初始化 ⇒ step 0 与不开路由逐位相等，且全 bias 相等、proj=0 时'
                 '严格退化为标量版。整图第 37 槽仍中性；无绑定题（route_mask 全 False）恒等、'
-                '退回 organ-only 并计数（ort_no_binding/ort_ok）。与所有臂正交，不要求 '
-                '--slices>0。对照臂 = 同参数 --organ-route（标量版）或不开路由。')
+                '退回 organ-only 并计数（ort_no_binding/ort_ok）。与所有配置正交，不要求 '
+                '--slices>0。对照配置 = 同参数 --organ-route（标量版）或不开路由。')
         elif info['organ_route_perorgan']:
             info['notes'].append(
-                '题绑定器官**每器官静态标量**软门控臂（--organ-route-perorgan）：把标量 gamma '
+                '题绑定器官**每器官静态标量**软门控配置（--organ-route-perorgan）：把标量 gamma '
                 '换成 36 个各管各的 g_k=tanh(bias_k)，走同一个均值居中门控 '
                 'scale_k=1+tanh(bias_k)·(m_k−mean m)，并对 Δ 再做一次样本内去均值（36 个 scale '
                 '均值恒 1）。权重是静态的（不看视觉特征），与 --organ-route-visual 的区别就在'
                 '这里；全 bias 相等时严格退化为标量版。bias 零初始化 ⇒ step 0 与不开路由逐位'
                 '相等；整图第 37 槽仍中性；无绑定题（route_mask 全 False）恒等、退回 '
-                'organ-only 并计数（ort_no_binding/ort_ok）。与所有臂正交，不要求 --slices>0。'
-                '对照臂 = 同参数 --organ-route（标量版）或不 --organ-route。')
+                'organ-only 并计数（ort_no_binding/ort_ok）。与所有配置正交，不要求 --slices>0。'
+                '对照配置 = 同参数 --organ-route（标量版）或不 --organ-route。')
         else:
             info['notes'].append(
-                '题绑定器官软门控臂（--organ-route）：按 organ_map 对绑定器官槽做均值居中的'
+                '题绑定器官软门控配置（--organ-route）：按 organ_map 对绑定器官槽做均值居中的'
                 '乘性门控（scale=1+tanh(gamma)·(m−mean m)，绑定槽上调、其余下调、整图第 37 槽'
                 '中性），零初始化 gamma=0 ⇒ 初始态与 organ-only 逐位相等，训练后 gamma 的取值'
                 '直接回答「路由有没有用」。无绑定的题（route_mask 全 False）门控恒等、退回 '
                 'organ-only 并计数（slice_stats.json 的 ort_no_binding；可路由题计 ort_ok）。'
-                '与所有臂正交可组合（不要求 --slices>0，direct3d 也成立）。对照臂 = 同参数'
+                '与所有配置正交可组合（不要求 --slices>0，direct3d 也成立）。对照配置 = 同参数'
                 '不 --organ-route。')
     if info['organ_slots'] == 'off' and not info['pure2d']:
         info['notes'].append(
             '器官槽关闭（--organ-slots off，ClinFusion 原样）：序列里没有器官占位槽，3D '
             '特征只以融合 K/V 身份进入模型 —— projector 不进计算图（对齐段训的是融合），'
-            '对照臂 = 同参数 --organ-slots on；两臂的对照必须同 rules/split/步数/切片数')
+            '对照配置 = 同参数 --organ-slots on；两个配置的对照必须同 rules/split/步数/切片数')
     if info['pure2d']:
         info['notes'].append(
-            '纯 2D 宿主臂（--pure2d）：feats=none，RADAR 特征/器官槽/融合全部不读不进；'
+            '纯 2D 宿基线（--pure2d）：feats=none，RADAR 特征/器官槽/融合全部不读不进；'
             '视觉唯一入口是宿主原生塔的切片（--slices 片/题）。projector 冻结且不进 ckpt；'
-            '这是直接全参微调，没有对齐段。对照臂 = 同宿主同切片数、但接 3D 特征/器官槽的臂；'
+            '这是直接全参微调，没有对齐段。对照配置 = 同宿主同切片数、但接 3D 特征/器官槽的配置；'
             '读数只走 score_exact() 的逐题准确率')
     if args.feats == 'zeros':
         info['notes'].append('feats=zeros 是冒烟模式（零嵌入 + has_feat 全 False）—— 只验流水线，不许报数')
@@ -1202,7 +1202,7 @@ def _check_disjoint(train_split, eval_split, who):
     if ts & es:
         raise SystemExit(
             f'{who}：评估集 {sorted(eval_split.split("+"))} 与训练集 {sorted(ts)} 重叠 '
-            f'（交集 {sorted(ts & es)}）—— 2026-10-12 起 train+val 合并为训练集，'
+            f'（交集 {sorted(ts & es)}）—— train+val 合并为训练集，'
             f'在它上面算的指标是训练集指标。评估只能用 test')
 
 
@@ -1224,8 +1224,8 @@ def _dump_slice_stats(sfrontend, ds, out, suffix=''):
     """切片前端的取数与裁剪计数落盘（fallback 逐题计数是结果的一部分，不是日志噪声）。
 
     `sfrontend is None`（direct3d 的 SLICES=0）在有 dataset 计数时**也要落**：题绑定路由
-    的 ort_ok/ort_no_binding 是 dataset 侧的逐题账，那条臂没有别的地方记它。没有计数就
-    照旧不产文件（既有 direct3d 臂的产物目录不会因为这次改动多出一个 json）。
+    的 ort_ok/ort_no_binding 是 dataset 侧的逐题账，那条配置没有别的地方记它。没有计数就
+    照旧不产文件（既有 direct3d 配置的产物目录不会因为这次改动多出一个 json）。
     """
     stats = dict(ds.organ_stats) if ds is not None else {}
     if sfrontend is None and not stats:
@@ -1263,14 +1263,13 @@ def _init_distributed():
 def _load_pi_table(path, who):
     """`prefix → π_q`（该题在 train+val 里众数标签的占比）。**只由训练标签算**。
 
-    产物 `out_logs/prior_per_qid.tsv` 由 `out_logs/pi_strata.py --regen` 从
-    `out_dataset_final_sym/train_val.json` 生成，全程不读 test 标签 ⇒ 拿它当校准目标
-    不构成 oracle-on-test（与「在 test 上拟合 TS」那件事是两回事）。
+    这张表由 `data/iid/train_val.json` 的逐题众数标签统计生成，全程不读 test 标签
+    ⇒ 拿它当校准目标不构成 oracle-on-test（与「在 test 上拟合 TS」那件事是两回事）。
     """
     import csv
     if not os.path.isfile(path):
         raise SystemExit(f'{who}: π_q 表不存在 —— {path}\n'
-                         '    生成：python3 out_logs/pi_strata.py --regen（只读 train_val.json）')
+                         '    生成：只读 data/iid/train_val.json 统计逐题众数标签占比')
     out = {}
     with open(path) as f:
         for r in csv.DictReader(f, delimiter='\t'):
@@ -1282,7 +1281,7 @@ def _load_pi_table(path, who):
 
 def _pi_table_sha(path):
     """π 表内容的短哈希，进 run_info。理由与 organ_map 的 sha 同一条：表换了内容而路径没换，
-    两条臂就不是同一个 π 条件化口径，事后从 argv 完全看不出来。"""
+    两个配置就不是同一个 π 条件化口径，事后从 argv 完全看不出来。"""
     import hashlib
     with open(path, 'rb') as f:
         return hashlib.sha256(f.read()).hexdigest()[:16]
@@ -1292,10 +1291,10 @@ def _racd_prior_check(pi, ds, mode, lam, lo=0.55, hi=0.85):
     """π 表的覆盖率硬闸。返回表（或 None），缺题就停，不静默降级。
 
     为什么必须停：查不到的题在 collate 里记 nan ⇒ 带判据把它算成「带外」⇒ 低权，
-    于是 `cal_mode=pi`（armH）塌回成「全卷小权」= armG 的弱化版，两条臂的差别
+    于是 `cal_mode=pi` 塌回成「全卷小权」= 等权版的弱化版，两个配置的差别
     只剩名字，而损失照算、曲线照降、eval 指标照出。那种「配置没生效但一切正常」
-    是本项目吃过最多次的一类错（见 losses.py:175 的两次 m_rank 教训）。
-    λ_cal=0 时整段不生效，返回 None ⇒ 既有臂逐位不变。
+    是本项目吃过最多次的一类错（见 losses.racd_loss 里 m_rank 的说明）。
+    λ_cal=0 时整段不生效，返回 None ⇒ 既有基线逐位不变。
     """
     if lam <= 0:
         return None
@@ -1305,7 +1304,7 @@ def _racd_prior_check(pi, ds, mode, lam, lo=0.55, hi=0.85):
         raise SystemExit(
             f'--racd-prior-table 覆盖不全：训练集 {len(qs)} 题里有 {len(miss)} 题查不到 π_q，'
             f'例如 {miss[:5]}。\n'
-            '    重建：python3 out_logs/pi_strata.py --regen（只读 train_val.json，不碰 test）。\n'
+            '    重建：只读 data/iid/train_val.json 重新统计（不碰 test）。\n'
             '    不许静默补 0：π=0 会被带判据当成「低先验题」，权重方向整个反掉。')
     if mode == 'pi':
         v = [pi[q] for q in qs]
@@ -1316,11 +1315,11 @@ def _racd_prior_check(pi, ds, mode, lam, lo=0.55, hi=0.85):
 
 
 def _racd_lam_cal(args, step):
-    """两阶段点火的当步 λ_cal：前 `warm` 步恒 0（纯 armF 口径），随后 `warm` 步线性升到
+    """两阶段点火的当步 λ_cal：前 `warm` 步恒 0（λ_cal=0 的基线口径），随后 `warm` 步线性升到
     目标值。理由见 `losses.racd_loss` docstring 的 cal 段 —— 可靠性项与 CE 在同一份
     logits 上符号相反（CE 要 p_max→1，这一项要 p_max→E[y]），第 1 步就开会把早期对抗
     写进权重；700 步预算里后一半 LR 本来就在退火，点火放在退火段开头最省。
-    λ_cal=0（缺省）时整段短路，既有臂一个浮点都不动。"""
+    λ_cal=0（缺省）时整段短路，既有基线一个浮点都不动。"""
     tgt = float(args.racd_lam_cal)
     if tgt <= 0:
         return 0.0
@@ -1335,7 +1334,7 @@ def _racd_lam_cal(args, step):
 def cmd_train(args):
     if args.feats is None:
         raise SystemExit('--feats 必须显式给（它决定特征从哪来，也决定 run_info 里能报什么）：\n'
-                         '  live  —— 冻结塔在训练进程里现算（2026-10-12 的口径：作为一个 VLM 跑）\n'
+                         '  live  —— 冻结塔在训练进程里现算（口径：作为一个 VLM 跑）\n'
                          '  cache —— 读 stage 1 预提取的 npz（pretrain 那支已跑完 25,484 例）\n'
                          '  zeros —— 冒烟，只验流水线，不许报数')
     if args.feats == 'none' and not getattr(args, 'pure2d', False):
@@ -1440,10 +1439,10 @@ def cmd_train(args):
                        args.racd_cal_pi_lo, args.racd_cal_pi_hi)
                    if args.racd_lam_cal > 0 else None))
         if args.racd_mask_whole and train_ds.whole_row is None:
-            raise SystemExit(f'--racd-mask-whole 开了，但这条臂没有整图槽可遮：'
+            raise SystemExit(f'--racd-mask-whole 开了，但这条配置没有整图槽可遮：'
                              f'n_vis={getattr(train_ds, "n_vis", "?")} != '
                              f'n_organs+1={int(getattr(train_ds, "n_organs", 0)) + 1}'
-                             f'（whole_feat 没进缓存，或这条臂的 RADAR 槽根本不进序列）')
+                             f'（whole_feat 没进缓存，或这条配置的 RADAR 槽根本不进序列）')
         _skw = dict(seed=args.seed, bs=args.bs, rank=rank, world_size=world_size,
                     tau=args.racd_tau, min_frac=args.racd_min_frac,
                     max_repeat=args.racd_max_repeat)
@@ -1577,7 +1576,7 @@ def cmd_train(args):
             print(f'[grpo] Eq.11 自核口径（w_task={args.grpo_w_task}）：r_mean = '
                   f'{args.grpo_w_task}·r_task + {args.grpo_lam_rank}·r_rank + '
                   f'{args.grpo_lam_corr}·r_corr。r_task 读数记的是**未加权**的原始奖励均值'
-                  f'（跨臂可比），所以 run_rl.sh 提示里那句不带 w_task 的等式在本臂不成立',
+                  f'（跨配置可比），所以 RL 脚本提示里那句不带 w_task 的等式在本配置不成立',
                   flush=True)
         if args.train_json:
             obj = ('单 token 候选集受限打分（combined）'
@@ -1597,7 +1596,7 @@ def cmd_train(args):
             raise SystemExit('--lr-sched cosine 要一个衰减终点：给 --lr-total <总步数>'
                              '（或 --limit，它本身就是总步数）。没有终点就没有 T_max，'
                              '跑过头之后 CosineAnnealingLR 会按周期把 lr 升回去 —— '
-                             '那是一条没预注册过的臂')
+                             '那是一条没预注册过的配置')
         sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=tot, eta_min=0.0)
     step, start_epoch = 0, 0
     resume_skip = 0
@@ -1629,7 +1628,7 @@ def cmd_train(args):
         if old_pnc != bool(getattr(args, 'prompt_no_count', False)):
             raise SystemExit(f'--resume {p} 的题面数量词口径是 no_count={old_pnc}，'
                              f'本次是 {bool(getattr(args, "prompt_no_count", False))} —— '
-                             '口径不同不是同一次跑；换 --out 从头起跑，或续旧臂时显式 '
+                             '口径不同不是同一次跑；换 --out 从头起跑，或续旧配置时显式 '
                              'PROMPT_NO_COUNT=0')
         old_sched = ck.get('sched') is not None
         if old_sched != (args.lr_sched == 'cosine'):
@@ -2054,7 +2053,7 @@ def _init_from(model, path, args, llm_ident):
         raise SystemExit(
             f'--init-from {path} 的 --rules={sorted(old_rules)}，本次={sorted(now_rules)} '
             '—— 对齐段与全参段必须用同一份题集（输出目录名不带 rules）；'
-            '换规则 = 换一条臂，从它自己的对齐段接续')
+            '换规则 = 换一个配置，从它自己的对齐段接续')
     model.load_trainable_state_dict(ck['model'])
     n_proj = sum(1 for k in ck['model'] if k.startswith('projector.'))
     n_fuse = sum(1 for k in ck['model'] if k.startswith('fusion.'))
@@ -2109,7 +2108,7 @@ def _predict(model, ds, *, bs, limit, dev, log_every=200, vpath=None, rows=None,
 
     `vpath` 给了就**边推理边落**逐题判定（每 batch flush 一次，与 mllm_jev_infer 的
     流式口径一致）。动机：概率质量是唯一无法事后复算的东西 —— acc/bal_acc/auroc 之类
-    汇总反解不出 Σp²，一旦某臂只留了聚合 metrics，Brier/mAUC 这些列就永久缺（direct3D
+    汇总反解不出 Σp²，一旦某个配置只留了聚合 metrics，Brier/mAUC 这些列就永久缺（direct3D
     与 OrganRoute 的 noul 侧就是这样丢的，要补只能重上 GPU）。gold 直接取
     `batch['target']`（dataset.__getitem__ 里的 `pack.target_index`），不额外推一遍。
     """
@@ -2423,12 +2422,12 @@ def cmd_eval(args):
     o2d_run = bool(info.get('organ2d', False))
     if bool(getattr(args, 'organ2d', False)) != o2d_run:
         print(f'[eval] --organ2d={getattr(args, "organ2d", False)} 被忽略 —— 以 run_info 为准：'
-              f'{o2d_run}（聚合臂在不在决定残差接线与 ckpt 的 organ2d.* 权重）', flush=True)
+              f'{o2d_run}（聚合配置在不在决定残差接线与 ckpt 的 organ2d.* 权重）', flush=True)
     args.organ2d = o2d_run
     oev_run = bool(info.get('organ_evidence', False))
     if bool(getattr(args, 'organ_evidence', False)) != oev_run:
         print(f'[eval] --organ-evidence={getattr(args, "organ_evidence", False)} 被忽略 —— '
-              f'以 run_info 为准：{oev_run}（证据臂在不在决定序列结构与 ckpt 的 '
+              f'以 run_info 为准：{oev_run}（证据分支在不在决定序列结构与 ckpt 的 '
               'evidence.* 权重）', flush=True)
     args.organ_evidence = oev_run
     oa_run = bool(info.get('organ_acquire', False))
@@ -2443,8 +2442,8 @@ def cmd_eval(args):
     evnb_run = bool(info.get('evidence_no_box', False))
     if bool(getattr(args, 'evidence_no_box', False)) != evnb_run:
         print(f'[eval] --evidence-no-box={getattr(args, "evidence_no_box", False)} 被忽略 —— '
-              f'以 run_info 为准：{evnb_run}（它不改权重形状，只能靠 run_info 认臂；'
-              '拿 box 路径评 -evnb 的 ckpt = 静默换臂）', flush=True)
+              f'以 run_info 为准：{evnb_run}（它不改权重形状，只能靠 run_info 认配置；'
+              '拿 box 路径评 -evnb 的 ckpt = 静默换配置）', flush=True)
     args.evidence_no_box = evnb_run
     ort_run = bool(info.get('organ_route', False))
     orv_run = bool(info.get('organ_route_visual', False))
@@ -2460,7 +2459,7 @@ def cmd_eval(args):
                          '两套门控参数化互斥，产物自相矛盾')
     if bool(getattr(args, 'organ_route', False)) != ort_run:
         print(f'[eval] --organ-route={getattr(args, "organ_route", False)} 被忽略 —— '
-              f'以 run_info 为准：{ort_run}（路由臂在不在决定器官槽缩放与 ckpt 的 '
+              f'以 run_info 为准：{ort_run}（路由配置在不在决定器官槽缩放与 ckpt 的 '
               'route.* 权重）', flush=True)
     if bool(getattr(args, 'organ_route_visual', False)) != orv_run:
         print(f'[eval] --organ-route-visual='
@@ -2497,7 +2496,7 @@ def cmd_eval(args):
                     '换一个全新的 --out（例如 <原目录>_perm<seed>）。')
         print(f'[eval] 🔴 --option-perm={op}：choice 题的选项描述按 sha256({op}, qid) '
               '在字母位上轮转 ⇒ 这份读数**不是 identity 口径**，'
-              '不许与已报数的臂并排比大小（只能与同一 ckpt 的另一个 seed 比）。'
+              '不许与已报数的配置并排比大小（只能与同一 ckpt 的另一个 seed 比）。'
               'noul / score 一律不动。键是 qid 而不是 (study, qid)：同一题名在各卷上必须'
               '拿到同一个置换，否则 `qspace` 的跨卷答案空间断言会当场 FATAL'
               '（见 dataset.option_permutation 的 docstring）。', flush=True)
@@ -2628,7 +2627,7 @@ def cmd_eval(args):
         notes.append(f'🔴 --option-perm={op}：choice 题的选项描述按 sha256({op}, qid) '
                      '在字母位上轮转（字母/尾行/K/cand_ids 不变，只有「哪个描述坐在哪个字母上」变；'
                      'noul 与 score 一律不动）。**本报告不是 identity 口径**，'
-                     '不许与已报数的臂并排比大小 —— 只能与同一个 ckpt 的另一个 seed 比'
+                     '不许与已报数的配置并排比大小 —— 只能与同一个 ckpt 的另一个 seed 比'
                      '（置换不变性闸门：flip 率与 p_gold 漂移）。')
     if args.limit:
         notes.append(f'🔴 --limit={args.limit}：本报告只覆盖前 {args.limit} 题'
@@ -2699,20 +2698,20 @@ def cmd_floors(args):
                          '概率列，两条都不做前向 —— 要测切片通道请跑 train/eval')
     if args.organ_crop != 'off':
         raise SystemExit('--organ-crop 在 floors 里没有意义：①② 两级地板都不做前向'
-                         '（切片流不存在，无物可裁）—— 要测裁剪臂请跑 train/eval')
+                         '（切片流不存在，无物可裁）—— 要测裁剪配置请跑 train/eval')
     if getattr(args, 'organ_evidence', False):
         raise SystemExit('--organ-evidence 在 floors 里没有意义：①② 两级地板都不做前向'
-                         '（证据 token 无从产生）—— 要测证据臂请跑 train/eval')
+                         '（证据 token 无从产生）—— 要测证据分支请跑 train/eval')
     if getattr(args, 'organ_route', False):
         raise SystemExit('--organ-route 在 floors 里没有意义：①② 两级地板都不做前向'
-                         '（器官槽根本不进模型，门控无物可缩放）—— 要测路由臂请跑 train/eval')
+                         '（器官槽根本不进模型，门控无物可缩放）—— 要测路由配置请跑 train/eval')
     fp_floors = int(getattr(args, 'fusion_pool', 0) or 0)
     if fp_floors:
         raise SystemExit(f'--fusion-pool={fp_floors} 在 floors 里没有意义：①② 两级地板'
-                         '都不做前向（池化的输入是切片 token）—— 要测池化臂请跑 train/eval')
+                         '都不做前向（池化的输入是切片 token）—— 要测池化配置请跑 train/eval')
     if str(getattr(args, 'organ_slots', 'on')) != 'on':
         raise SystemExit('--organ-slots off 在 floors 里没有意义：①② 两级地板都不做前向'
-                         '（融合不存在，K/V 无处可去）—— 要测融合唯一臂请跑 train/eval')
+                         '（融合不存在，K/V 无处可去）—— 要测融合唯一配置请跑 train/eval')
     _check_json_pair(args, '[floors]')
     _check_disjoint(args.train_split, args.split, '[floors]')
     frontend = _build_frontend(args, _dev(args))
@@ -2735,11 +2734,11 @@ def cmd_floors(args):
 
 def _add_common(p, *, rules_required=True):
     p.add_argument('--rules', required=rules_required,
-                   help='逗号分隔的 finding 极性白名单（无隐式默认值，plan §8.1）；'
+                   help='逗号分隔的 finding 极性白名单（无隐式默认值，白名单是数据决策）；'
                         '取值域 ' + '/'.join(FINDING_RULES) +
                         '；不在此列的 finding 题被过滤，其余前缀不受它管。'
                         '🔴 回收来的暗示阴性挂的是 `implied_negative_v2`（逐绑定阈值 + '
-                        '逐 item 判据两道闸，`analysis/implied_binding_recover.py`），'
+                        '逐 item 判据两道闸），'
                         '写 `implied_negative` 得到 0 题 —— 那一档只剩没收回的行'
                         + ('' if rules_required else
                            '。eval 不给 —— 判据以 run_info.json 为准（命令行不许偷换）'))
@@ -2747,12 +2746,12 @@ def _add_common(p, *, rules_required=True):
     p.add_argument('--split', default='test',
                    help='评估集：单个 split 或 "+" 合并（例 test）。合并训练集用 --train-split')
     p.add_argument('--train-split', default='train+val',
-                   help='训练/地板拟合用的 split 规格。2026-10-12 用户拍板合并 train+val '
+                   help='训练/地板拟合用的 split 规格。合并 train+val '
                         '（radar_ft 的 val 选择本就污染，留着只等于少一份训练数据）—— '
                         '代价见 run_info 的 notes：没有 held-out 选择集，步数必须预登记')
     p.add_argument('--feats', default=None, choices=['cache', 'live', 'zeros', 'none'],
                    help='特征来源：live=冻结塔在进程里现算（三级取数 RAM->npz->现算）；'
-                        'cache=读 stage 1 的 npz；zeros=冒烟不许报数；none=纯 2D 宿主臂'
+                        'cache=读 stage 1 的 npz；zeros=冒烟不许报数；none=纯 2D 宿主配置'
                         '（不读任何 3D 特征，必须配 --pure2d）。'
                         '不给定：train 报错要求显式选，floors 用 cache，eval 跟随 run_info')
     p.add_argument('--encoder', default='radar_ft',
@@ -2769,11 +2768,11 @@ def _add_common(p, *, rules_required=True):
                    help='--feats live 的 RAM 行数上限（study 级，≈190 KB/例）')
     from .slice_frontend import DEFAULT_ROOT as _SLICE_ROOT
     p.add_argument('--slices', type=int, default=0,
-                   help='B 支：每题喂给宿主原生视觉塔切片数（0=关掉，只走 RADAR 一条通道）。'
+                   help='切片通路：每题喂给宿主原生视觉塔切片数（0=关掉，只走 RADAR 一条通道）。'
                         '宿主必须是原生多模态（--llm 指 pretrained/Qwen3.5-*），'
                         'processor 与权重同目录')
     p.add_argument('--pure2d', action='store_true',
-                   help='纯 2D 宿主臂：n_vis=0，无 RADAR 特征/器官槽/融合，视觉只走宿主'
+                   help='纯 2D 宿基线：n_vis=0，无 RADAR 特征/器官槽/融合，视觉只走宿主'
                         '原生塔（--slices>0）。必须配 --feats none --organ-slots off，'
                         '且不能配 --freeze-llm（projector 已冻，再冻 LLM 就没有可训参数）。'
                         '直接全参微调，没有对齐段')
@@ -2789,43 +2788,43 @@ def _add_common(p, *, rules_required=True):
                         '（32 片实测 0.70 s/卷，产物 112.5 MB）；同卷的题连着出'
                         '（test.json 每卷 11.19 题、hit_mem 91%%），这一层把整卷 eval 的 '
                         'processor 调用从 56825 压到 5080。数值逐位不变（纯函数，'
-                        'analysis/check_process_determinism.py 核过 sha256）。'
-                        '代价：每槽 112.5 MB(s32)/56 MB(s16)，8 槽 ≈ 900 MB/进程。'
-                        '裁剪臂（--organ-crop 非 off）按题取层，命中率≈0，别开')
+                        '确定性核对过 sha256）。'
+                        '代价：每槽 112.5 MB(32 层)/56 MB(16 层)，8 槽 ≈ 900 MB/进程。'
+                        '裁剪配置（--organ-crop 非 off）按题取层，命中率≈0，别开')
     p.add_argument('--freeze-vision', action='store_true',
-                   help='B 支消融：冻住宿主自带的视觉塔（只留 projector/LLM 文本栈可训）。'
+                   help='切片通路消融：冻住宿主自带的视觉塔（只留 projector/LLM 文本栈可训）。'
                         '不给就是可训 —— RADAR 那一支天生冻结（不是宿主权重），所以这个开关'
                         '只管原生通道')
     p.add_argument('--fuse', action='store_true',
-                   help='B 支融合臂：切片 token（Q）对 36/37 器官向量（K/V）的交叉注意力'
+                   help='融合配置：切片 token（Q）对 36/37 器官向量（K/V）的交叉注意力'
                         '（ClinFusion 核心机制移植；零初始化 ⇒ 初始即恒等）。要配 --slices>0；'
-                        'FUSE=0/1 是两条各自立项的臂，对照必须同 rules/split/步数')
+                        'FUSE=0/1 是两条各自独立的配置，对照必须同 rules/split/步数')
     p.add_argument('--fusion-pool', type=int, default=0, metavar='N',
-                   help='B 支器官条件池化：N 个器官 query 把全部切片 token 压成 N 个摘要，'
+                   help='器官条件池化：N 个器官 query 把全部切片 token 压成 N 个摘要，'
                         '序列里不再保留逐片图像占位符（N 必须等于器官槽数）。'
                         '摘要走 1D 位置。0 = 关（默认）；要配 --slices>0 与器官槽 on；'
                         '--fuse 可选（带上=两跳，不带=器官 query 直接读塔输出）')
     p.add_argument('--organ2d', action='store_true',
-                   help='B 支逐器官 2D 聚合臂：切片 token 不进序列（序列保持 36/37 器官槽'
+                   help='逐器官 2D 聚合配置：切片 token 不进序列（序列保持 36/37 器官槽'
                         '的 direct3d 结构），宿主 2D 塔输出按 organ_box 空间归属聚到器官粒度，'
                         '经零初始化门控残差注入 projector 输出 —— 初始态与 organ-only 逐位'
                         '相等。要配 --slices>0 与器官槽 on；与 --fuse/--fusion-pool/'
-                        '--organ-crop/--pure2d 互斥。对照臂 = 同参数不 --organ2d')
+                        '--organ-crop/--pure2d 互斥。对照配置 = 同参数不 --organ2d')
     p.add_argument('--organ-evidence', action='store_true',
-                   help='B 支器官区域证据 token 臂：题绑定器官（--organ-map）的 organ_box '
+                   help='器官区域证据 token 配置：题绑定器官（--organ-map）的 organ_box '
                         '区域切片 token 经零初始化 cross-att 得一个证据 token，交错拼在'
                         '对应器官槽之后（初始态 = 器官向量本身，证据是拼接不是残差）。'
                         '要配 --slices>0 与器官槽 on；与 --fuse/--fusion-pool/--organ2d/'
-                        '--organ-crop bbox/--pure2d 互斥。对照臂 = 同参数不 --organ-evidence')
+                        '--organ-crop bbox/--pure2d 互斥。对照配置 = 同参数不 --organ-evidence')
     p.add_argument('--evidence-no-box', action='store_true',
-                   help='证据臂的**无几何归属**消融：仍只给题绑定器官各产一个证据 token'
+                   help='证据分支的**无几何归属**消融：仍只给题绑定器官各产一个证据 token'
                         '（个数/位置/参数量/序列形状与 --organ-evidence 完全一致），但它的 '
                         'K/V 不再限定在 organ_box 区域内，而是该样本全部切片 token —— 与整图'
                         '回退槽同一份 K/V，「这个证据讲的是哪个器官」只剩 query 一个来源。'
-                        '零初始化 ⇒ step 0 与旗舰逐位相等。要配 --organ-evidence；对照臂 = '
+                        '零初始化 ⇒ step 0 与基线逐位相等。要配 --organ-evidence；对照配置 = '
                         '同参数 --organ-evidence 不带本开关')
     p.add_argument('--organ-route', action='store_true',
-                   help='题绑定器官**软门控**臂（OrganRoute，1 个标量 gamma）：按 --organ-map '
+                   help='题绑定器官**软门控**配置（OrganRoute，1 个标量 gamma）：按 --organ-map '
                         '把绑定器官槽 scale 上调、其余下调 —— scale[b,k] = 1 + '
                         'tanh(gamma)·(m[b,k] − mean_k m[b,k])，均值居中（范数近似守恒）、'
                         '不硬删任何槽（多器官题不丢上下文），整图第 37 槽中性=1。gamma '
@@ -2834,7 +2833,7 @@ def _add_common(p, *, rules_required=True):
                         '「路由学没学起来」。无绑定的题（15.7%%）route_mask 全 False ⇒ 门控'
                         '恒等、退回 organ-only。要器官槽 on（--mode state-only 与 '
                         '--organ-slots off 无槽可缩放）；**不要求 --slices>0**（direct3d '
-                        '的 SLICES=0 也成立）；与所有臂正交可组合。对照臂 = 同参数不 '
+                        '的 SLICES=0 也成立）；与所有配置正交可组合。对照配置 = 同参数不 '
                         '--organ-route（step 0 两者逐位相等，差异只随 gamma 训练显现）')
     p.add_argument('--organ-route-visual', action='store_true',
                    help='把 --organ-route 的全局标量 gamma 换成**每器官一个视觉条件权重**：'
@@ -2843,7 +2842,7 @@ def _add_common(p, *, rules_required=True):
                         '先验，proj_k·v_k 让同一器官在不同图上拿到不同权重；bias/proj '
                         '零初始化 ⇒ step 0 与不开路由逐位相等。全 bias 相等且 proj=0 时'
                         '严格退化为标量版。隐含 --organ-route；整图第 37 槽中性、无绑定题'
-                        '恒等、不要求 --slices>0、与所有臂正交。对照臂 = 同参数 --organ-route'
+                        '恒等、不要求 --slices>0、与所有配置正交。对照配置 = 同参数 --organ-route'
                         '（标量版）或不开路由')
     p.add_argument('--organ-route-perorgan', action='store_true',
                    help='把 --organ-route 的全局标量 gamma 换成**每器官一个静态标量**：'
@@ -2851,9 +2850,9 @@ def _add_common(p, *, rules_required=True):
                         'scale_k = 1 + g_k·(m_k − mean_j m_j)，再对 Δ 做样本内去均值'
                         '（36 个 scale 均值恒 1）。全 bias 相等时严格退化为标量版；bias '
                         '零初始化 ⇒ step 0 与不开路由逐位相等。隐含 --organ-route；整图第 37 '
-                        '槽中性、无绑定题恒等、不要求 --slices>0、与所有臂正交；与 '
+                        '槽中性、无绑定题恒等、不要求 --slices>0、与所有配置正交；与 '
                         '--organ-route-visual 互斥（同一门控只能有一种权重参数化）。'
-                        '对照臂 = 同参数 --organ-route（标量版）或不 --organ-route')
+                        '对照配置 = 同参数 --organ-route（标量版）或不 --organ-route')
     p.add_argument('--organ-acquire', action='store_true',
                    help='evgrpo 证据获取策略头（OrganAcquire）：每器官一个 Bernoulli logit '
                         '+ 整图槽，bias/proj/route_w/whole_bias 零初始化 ⇒ σ=0.5 中性探索。'
@@ -2861,12 +2860,12 @@ def _add_common(p, *, rules_required=True):
                         '未取槽 has_feat=False + organ_box=-1（证据退回 missing）。要配 '
                         '--organ-evidence 与整图槽（n_vis==n_organs+1）；dataset 的 ev 扩成'
                         '「在场器官+整图」全集（与绑定口径相反），route_mask 解耦供获取头'
-                        '题绑定偏好。配 --loss evgrpo 使用；既有臂不开此开关逐位不变')
+                        '题绑定偏好。配 --loss evgrpo 使用；既有基线不开此开关逐位不变')
     p.add_argument('--prompt-no-count', action='store_true',
-                   help='题面口径（2026-10-31 拍板「一律去掉数字」）：切片句一律改成'
+                   help='题面口径（一律去掉数字）：切片句一律改成'
                         '无数量版（「You are given axial CT slices」），与 --slices 解耦 —— '
-                        '换切片数不再隐换题面。新臂默认开（run_b.sh 的 PROMPT_NO_COUNT=1）；'
-                        '已登记旧臂 eval 与续跑按 run_info/ckpt 记账走旧口径（缺键 = 旧）')
+                        '换切片数不再隐换题面。新配置默认开（supervised_base.sh 的 PROMPT_NO_COUNT=1）；'
+                        '已登记旧配置 eval 与续跑按 run_info/ckpt 记账走旧口径（缺键 = 旧）')
     p.add_argument('--option-perm', type=int, default=0, metavar='SEED',
                    help='choice 题的选项轮转种子（0=关，默认）。非 0 ⇒ 每道题按 '
                         'sha256(seed, qid) 得到一个确定性置换，把选项描述在字母位上轮转'
@@ -2880,24 +2879,24 @@ def _add_common(p, *, rules_required=True):
                         '否则 qspace 的跨卷答案空间断言会当场 FATAL'
                         '（见 dataset.option_permutation 的 docstring）。')
     p.add_argument('--vis-tokens', default='all', choices=['all', 'organs', 'whole'],
-                   help='哪些特征行进序列（A3/A4）。all（默认）= 主臂原样 36 器官 + 整图；'
-                        'organs = A4「去掉整图 token」：projector 建成 36 槽，npz 的第 37 行'
+                   help='哪些特征行进序列。all（默认）= 基线原样 36 器官 + 整图；'
+                        'organs = 「去掉整图 token」：projector 建成 36 槽，npz 的第 37 行'
                         '不读也不进序列（顺带取消 organ_evidence 的整图回退支 —— 无绑定题'
                         '退回「只有器官向量、没有证据 token」，计 oev_no_whole_slot）；'
-                        'whole = A3「只用整图一个 token」：序列里只有 1 个视觉 token，'
+                        'whole = 「只用整图一个 token」：序列里只有 1 个视觉 token，'
                         'projector 建成 (n_organs=0, has_whole=True)，切片通道/证据/融合/路由'
                         '全部必须关（否则「一个 token」是假的）。收窄必须真是收窄：在没有整图'
-                        '行的缓存（pretrain）上用 organs/whole 当场拒 —— 与主臂逐位相同却挂上'
+                        '行的缓存（pretrain）上用 organs/whole 当场拒 —— 与基线逐位相同却挂上'
                         '消融标签，比没有消融更坏。eval 以 run_info 为准（它是权重的属性）')
     p.add_argument('--organ-index', default='on', choices=['on', 'off'],
-                   help='槽位身份嵌入（A1 的前半）。off = `OrganProjector(index=False)`：'
+                   help='槽位身份嵌入（去解剖索引的前半）。off = `OrganProjector(index=False)`：'
                         '`nn.Embedding(n_tok, D)` 换成**一个共享向量**加到每个槽上 —— 它被 '
                         'MLP 末层 bias 完全吸收，所以对模型就是「没有任何一列携带器官身份」。'
-                        '另一半是 --slot-perm（固定行序），两半都在才是这条臂。36 行向量、'
+                        '另一半是 --slot-perm（固定行序），两半都在才是这条配置。36 行向量、'
                         'MLP、missing 占位一律不动 —— 撤的是索引，不是内容。'
                         'eval 以 run_info 为准（参数名与形状都变了：organ_shared vs organ_emb.weight）')
     p.add_argument('--slot-perm', type=int, default=0, metavar='SEED',
-                   help='逐 study 槽序置换种子（A1 的后半，0=关）。非 0 ⇒ 每卷按 '
+                   help='逐 study 槽序置换种子（去解剖索引的后半，0=关）。非 0 ⇒ 每卷按 '
                         'sha256("slot", seed, study_id) 得到 36 个器官行的一个置换，'
                         '特征行 / organ_box / organ_zprof 跟着走，按器官名查行号走逆映射 —— '
                         '于是「第 20 槽是肝」这件事不再成立，而向量本身一个没少。'
@@ -2906,7 +2905,7 @@ def _add_common(p, *, rules_required=True):
                         'k==n_organs 认它）。用 sha256 不用内置 hash()：后者带 PYTHONHASHSEED '
                         '盐 ⇒ 分片 eval 各片行序不同、合起来才错。eval 以 run_info 为准')
     p.add_argument('--organ-slots', default='on', choices=['on', 'off'],
-                   help='B 支：器官向量（36/37 槽）是否自己进 LLM 序列。on（默认）= 器官槽'
+                   help='器官向量（36/37 槽）是否自己进 LLM 序列。on（默认）= 器官槽'
                         '经 projector 进序列（--fuse 是另加的融合通道）；off = ClinFusion '
                         '原样：序列里没有器官槽，3D 只以融合 K/V 身份进入模型（Q=切片 token）。'
                         'off 必须配 --fuse（3D 的唯一入口）与 --slices>0；'
@@ -2914,7 +2913,7 @@ def _add_common(p, *, rules_required=True):
     p.add_argument('--train-json', default=None,
                    help='训练数据面：导出 train_val.json（user 题面逐字取自文件，'
                         'assistant 应答段算 answer-only CE）。与 --eval-json 成对给；'
-                        '`internal`/`off` = 退回内部题面（keep TSV + out_v3）')
+                        '`internal`/`off` = 退回内部题面（keep TSV + 源记录）')
     p.add_argument('--eval-json', default=None,
                    help='评估数据面：导出 test.json（question/answer/type）。'
                         '`internal`/`off` = 退回内部题面。eval 子命令以 run_info 为准')
@@ -2933,9 +2932,9 @@ def _add_common(p, *, rules_required=True):
                         '见 --dpo-*）；evgrpo = evgrpo 证据获取 RL（动作 = 取哪些器官证据子集，'
                         '输入侧 rollout 保住 SFT 答案塌方后的多样性；奖励 = correctness − '
                         'λ_cost·|S| − β_cal·Brier，答案头 λ_task·combined 微调 + β_kl 弱锚，'
-                        '见 --ev-*）。换损失 = 换一条臂，对照必须同 rules/split/步数')
+                        '见 --ev-*）。换损失 = 换一个配置，对照必须同 rules/split/步数')
     p.add_argument('--organ-crop', default='off', choices=['off', 'z', 'bbox', 'mask'],
-                   help='B 支定位臂：切片按当前题绑定器官的 RADAR mask 取（分位 0.5/99.5）'
+                   help='器官定位配置：切片按当前题绑定器官的 RADAR mask 取（分位 0.5/99.5）'
                         '—— z=按 bbox 的 z 范围选层（平面全幅 256×384）；bbox=z 选层 + '
                         '平面裁到器官并集 bbox；mask=按 organ_zprof 的逐层器官体素数选层'
                         '（平面全幅；旧缓存缺该列时逐题回退 z 取层）。读数都是「器官先验'
@@ -2944,7 +2943,7 @@ def _add_common(p, *, rules_required=True):
     p.add_argument('--crop-margin', type=float, default=0.1,
                    help='裁剪每边按边长比例外扩（z 每边至少 1 层；平面最小边 32 体素后 clamp 边界）')
     p.add_argument('--crop-cache-n', type=int, default=24,
-                   help='裁剪臂切片缓存的请求层数 Mreq=max(--slices, 本值)；缓存的是**全幅**整卷'
+                   help='裁剪配置切片缓存的请求层数 Mreq=max(--slices, 本值)；缓存的是**全幅**整卷'
                         '切片，裁剪在使用时做 —— 换 margin/换 --slices 都不重刷切片缓存')
     p.add_argument('--organ-map', default=DEFAULT_ORGAN_MAP,
                    help='题名 -> 绑定器官静态表（发布版自带 organ_map.tsv）；'
@@ -2988,7 +2987,7 @@ def main(rest):
     _add_common(pt)
     pt.add_argument('--out', required=True)
     pt.add_argument('--llm', default=None,
-                    help='模型本地目录（A/B 两支同一 Qwen3.5-*，A 支不喂切片）')
+                    help='模型本地目录（两条通路同一 Qwen3.5-*，RADAR 单通道不喂切片）')
     pt.add_argument('--dtype', default='bfloat16')
     pt.add_argument('--freeze-llm', action='store_true')
     pt.add_argument('--attn', default=None, help='attn_implementation，如 sdpa/flash_attention_2')
@@ -2997,14 +2996,14 @@ def main(rest):
     pt.add_argument('--grad-ckpt', action=argparse.BooleanOptionalAction, default=True)
     pt.add_argument('--lr', type=float, default=2e-5)
     pt.add_argument('--lr-sched', default='const', choices=['const', 'cosine'],
-                   help='LR 调度：const（默认，所有既有臂）= 全程常数；cosine = '
+                   help='LR 调度：const（默认，所有既有配置）= 全程常数；cosine = '
                         'CosineAnnealingLR 从 --lr 余弦衰减到 0（RAC §3.1 的口径就是 '
                         '1e-6 + cosine）。cosine 必须有衰减终点（--lr-total，缺省取 '
                         '--limit）。调度状态存进 ckpt，续跑逐位接得上；const 与 cosine '
                         '之间不许互相 --resume（lr 曲线接不上而前向不报错）')
     pt.add_argument('--lr-total', type=int, default=0, metavar='STEPS',
                    help='cosine 的 T_max（总步数）。0 = 取 --limit；两者都没有当场拒 —— '
-                        '没有终点的 cosine 跑过头之后会按周期把 lr 升回去，那是另一条臂')
+                        '没有终点的 cosine 跑过头之后会按周期把 lr 升回去，那是另一个配置')
     pt.add_argument('--wd', type=float, default=0.0)
     pt.add_argument('--clip', type=float, default=1.0)
     pt.add_argument('--epochs', type=int, default=1)
@@ -3021,10 +3020,10 @@ def main(rest):
                         '比较项按 kind 跳过。显存 = M× 单题前向，BS 要相应下调')
     pt.add_argument('--racd-mask-whole', action='store_true',
                    help='target_mask 视图里把**整图全局槽**（第 n_organs+1 个 RADAR 槽）'
-                        '也一起屏蔽。默认关 = 老口径（整图槽豁免），既有臂逐位不变。'
+                        '也一起屏蔽。默认关 = 老口径（整图槽豁免），既有配置逐位不变。'
                         '关着的代价是实测的：racd1 的 gate_frac 只有 0.0431(step20)→'
                         '0.0194(step2000)，λ_corr=0.3 被稀释成 ≈0.012、corr 轴基本空转 —— '
-                        '因为该臂切片 token 不进序列，遮掉绑定器官槽之后 whole_feat 仍在，'
+                        '因为该配置切片 token 不进序列，遮掉绑定器官槽之后 whole_feat 仍在，'
                         '病灶从全局摘要里照样读得出来，反事实留了一条泄漏通路。'
                         '整图槽只进 target_mask，绝不单独当 distractor（全局摘要对任何题'
                         '都不是「无关证据」，对它施加不变性约束是错的约束）。'
@@ -3035,7 +3034,7 @@ def main(rest):
                     default=RACD_TASK_VIEWS,
                     help='**答案监督（combined_loss）给到哪些证据视图** —— 这一项决定'
                          'racd 段到底是「反事实」还是「增广」，不是校准 λ 那种量级旋钮。'
-                         'all = 历史口径（已跑的 out_racd/2B-oev-s32-* 两条臂，逐位可复现）：'
+                         'all = 历史口径（已跑的既有基线，逐位可复现）：'
                          '每个视图都吃 CE，于是 target_mask 行上同一份 logits 被两头拉 —— '
                          'CE 要 c→1、rank 要 c ≤ c_full − m_rank，符号相反而权重比约 '
                          '1 : 0.0005，rank 实际被 CE 压住。'
@@ -3058,13 +3057,13 @@ def main(rest):
     from .losses import RACD_BLIND, RACD_M_BLIND
     pt.add_argument('--racd-blind', action='store_true',
                    help='给每题多加一个**盲视图**槽（恒占最后一槽）：把全部在场视觉槽（含整图'
-                        '槽）一次屏掉。要 --racd-views>=3，且这条臂序列里有第 37 整图槽时要'
+                        '槽）一次屏掉。要 --racd-views>=3，且这条配置序列里有第 37 整图槽时要'
                         '--racd-mask-whole 一起开（否则 whole_feat 还在，「盲」是假的 ⇒ 量到的'
                         '是泄漏不是语言先验，views.py 当场炸）。盲视图无条件退出答案监督，'
                         '所以 VIEWS=4+blind 吃 CE 的那三行与 VIEWS=3 逐位同构')
     pt.add_argument('--racd-lam-blind', type=float, default=RACD_BLIND,
                    help='盲视图信心下降 hinge 的权重：要求 c_full − c_blind ≥ m_blind。'
-                        '>0 而没开 --racd-blind 是废臂（批次里没有 blind 槽 ⇒ 项恒 0），'
+                        '>0 而没开 --racd-blind 是废配置（批次里没有 blind 槽 ⇒ 项恒 0），'
                         '_check_racd 在配置期就拦')
     pt.add_argument('--racd-m-blind', type=float, default=RACD_M_BLIND,
                    help='盲视图 hinge 的间隔：盲掉之后信心至少掉这么多才算「这份信心是证据'
@@ -3085,28 +3084,28 @@ def main(rest):
                    help='可靠性项权重：lam_cal · mean_rows v(π_q)·(p_max − y)²，'
                         'y = 1[argmax == gold]（训练期 gold 已知，不碰 test）。'
                         '与 CE 反号 ⇒ 必须配 --racd-cal-warm 两阶段点火。'
-                        'armG/armH 用 0.5（与 CHOICE_CE=0.5 同量级）')
+                        '等权与分带加权都用 0.5（与 CHOICE_CE=0.5 同量级）')
     pt.add_argument('--racd-cal-mode', choices=('flat', 'pi'), default=RACD_CAL_MODE,
-                   help='flat = 全卷等权（armG，方案 B）；pi = 按训练侧先验 π_q 分带加权'
-                        '（armH，方案 F：中先验带 [0.55,0.85] 火力全开，带外降权）。'
-                        '两者的 λ_cal 必须同值，否则 G/H 差两个因子')
+                   help='flat = 全卷等权；pi = 按训练侧先验 π_q 分带加权'
+                        '（中先验带 [0.55,0.85] 火力全开，带外降权）。'
+                        '两者的 λ_cal 必须同值，否则两种加权差两个因子')
     pt.add_argument('--racd-cal-warm', type=int, default=0, metavar='STEPS',
-                   help='两阶段点火步数：前 warm 步 λ_cal 恒 0（纯 armF 口径），随后再 warm 步'
+                   help='两阶段点火步数：前 warm 步 λ_cal 恒 0（基线口径），随后再 warm 步'
                         '线性升到 --racd-lam-cal。0 = 第 1 步就全开（会把 CE/cal 对抗写进早期'
-                        '权重，只在扫这个风险时用）。700 步臂用 350')
+                        '权重，只在扫这个风险时用）。700 步预算用 350')
     pt.add_argument('--racd-cal-pi-lo', type=float, default=RACD_CAL_PI_LO,
-                   help='π 加权带的下界（含）。定标来自 out_logs/prior_per_qid.tsv 的分桶表：'
+                   help='π 加权带的下界（含）。定标来自 π_q 表的分桶统计：'
                         '|偏差|>0.02 的单元全落在 π∈[0.48,0.72]')
     pt.add_argument('--racd-cal-pi-hi', type=float, default=RACD_CAL_PI_HI,
-                   help='π 加权带的上界（含）。π≥0.8 的桶 armD 已做到 |偏差|≤0.008，再加压'
+                   help='π 加权带的上界（含）。π≥0.8 的桶既有基线已做到 |偏差|≤0.008，再加压'
                         '会把符号翻回去（SFT 在同格是欠自信那一侧）')
     pt.add_argument('--racd-cal-pi-w', type=float, default=RACD_CAL_PI_W,
                    help='带外行的权重。**不许设 0**：摘掉带外行等于同时改了 batch 构成，'
-                        'armH 与 armF 就不止差一项了。校验在 _check_racd')
+                        '分带加权与等权基线就不止差一项了。校验在 _check_racd')
     pt.add_argument('--racd-prior-table', default=None, metavar='TSV',
                    help='逐题训练侧先验 π_q 表（qid<TAB>pi_mode，只由 train+val 标签生成 ⇒ '
-                        '不是 oracle-on-test）。产物 out_logs/prior_per_qid.tsv，重建：'
-                        'python3 out_logs/pi_strata.py --regen。cal_mode=pi 时必给，'
+                        '不是 oracle-on-test）。由 data/iid/train_val.json 统计生成。'
+                        'cal_mode=pi 时必给，'
                         '且必须覆盖训练集全部题 —— 缺题当场停，不静默补 0')
     from .losses import (GRPO_ALPHA, GRPO_BETA, GRPO_CORR, GRPO_LAM_TASK, GRPO_M_CORR,
                         GRPO_M_RANK, GRPO_RANK, GRPO_SAMPLES, GRPO_W_TASK)
@@ -3116,7 +3115,7 @@ def main(rest):
                         '这 K 个里 multinomial 抽几个。G<2 当场拒（组内归一化没有 σ）')
     pt.add_argument('--grpo-lam-task', type=float, default=GRPO_LAM_TASK,
                    help='task 项（combined proper score）在总损失里的权重。默认 0 = 纯 '
-                        'GRPO（RAC Eq.12 没有监督项，且 SFT 段已结束）；设 >0 就是另一条臂。'
+                        'GRPO（RAC Eq.12 没有监督项，且 SFT 段已结束）；设 >0 就是另一个配置。'
                         '无论取值，task 都照算照记进日志 —— 不看影像的地板漂到哪去了'
                         '得能查到。与 racd 的 λ_rank=0 同一条纪律')
     pt.add_argument('--grpo-w-task', type=float,
@@ -3127,11 +3126,11 @@ def main(rest):
                         'λ_task/β/λ_corr 只能改「多快走到顶点」。设 0 把锐化项从优势里整个'
                         '摘掉，pg 只携带 r^corr 的反事实信号；准确率那时由 λ_task 的 '
                         'proper score + β·KL 锚住。_reward 照常算（gate 的 r0>r1 读它），'
-                        'r_task 读数照记原值 ⇒ 跨臂可比。默认 1.0 = 既有六条臂逐位不变')
+                        'r_task 读数照记原值 ⇒ 跨配置可比。默认 1.0 = 既有基线逐位不变')
     pt.add_argument('--grpo-lam-rank', type=float, default=GRPO_RANK,
                    help='RAC Eq.4–6 的组内排序整形权重 λ_rank（原文 0.2；消融 0/0.1/0.2/'
                         '0.3/0.5 里 0.2 最优，acc 0.656 / ECE 0.340）。这是 RAC **提升 '
-                        'acc** 的那一项 —— racd 臂没有它（racd 不采样，表达不了「同题不同 '
+                        'acc** 的那一项 —— racd 配置没有它（racd 不采样，表达不了「同题不同 '
                         'rollout」这条轴）')
     pt.add_argument('--grpo-m-rank', type=float, default=GRPO_M_RANK,
                    help='排序整形的间隔 m_rank（RAC 同值 0.05）：答对者的置信度要比答错者'
@@ -3139,7 +3138,7 @@ def main(rest):
     pt.add_argument('--grpo-lam-corr', type=float, default=GRPO_CORR,
                    help='RAC Eq.7–9 的干净/退化支路整形权重 λ_corr（原文 0.3；消融 0→0.3 '
                         '把 ECE 0.340→0.284，**0.4 让 acc 从 0.656 塌到 0.589**）。>0 时'
-                        '要求多视图批次（--racd-views>=2）；纯 rank 臂请设 0，能省掉 M 倍前向')
+                        '要求多视图批次（--racd-views>=2）；纯 rank 配置请设 0，能省掉 M 倍前向')
     pt.add_argument('--grpo-m-corr', type=float, default=GRPO_M_CORR,
                    help='退化支路的间隔 m_corr。**论文没报这个数**（m_corr/α/β_KL/ε 全部'
                         '未给），0.05 是本仓库自己定的，只能自证不能引用')
@@ -3155,14 +3154,14 @@ def main(rest):
                         '**SFT 起点**：续跑时用 --init-from 会被 RL 进度覆盖，KL 就退化成'
                         '「别离开 500 步前的自己」，那不是锚')
     pt.add_argument('--grpo-balance', default='group', choices=['off', 'group'],
-                   help='off = StudyShuffledSampler（与 SFT 臂同采样）；group（默认）= '
+                   help='off = StudyShuffledSampler（与 SFT 配置同采样）；group（默认）= '
                         'GroupStratifiedSampler 器官组分层。**代价**：分层器读的是 '
                         'MultiViewDataset 的 group_of，所以 group 会连带把每题行数乘上 M '
                         '（--racd-views），不是免费的。稀有组的曝光靠它，不靠奖励加权 —— '
                         '组内归一化本身就是平衡机制')
     pt.add_argument('--grpo-kind-alpha', type=float, default=1.0, metavar='A',
                    help='题型平权采样的指数：每个题型本 epoch 的目标行数 T_k ∝ n_k^A。'
-                        'A=1（默认）= 按行数，与既有臂逐位一致；A=0 = 三个题型各拿 1/3 '
+                        'A=1（默认）= 按行数，与既有配置逐位一致；A=0 = 三个题型各拿 1/3 '
                         '的行。报数按题型平权（noul mBAcc / choice mF1 / score MAE-QWK '
                         '各一列），而训练行数是 66.7/28.5/4.7 —— A<1 就是把训练曝光对齐'
                         '到报数口径。**代价**：A=0 时 score 那 2,690 行每 epoch 被过 ~7 遍'
@@ -3173,18 +3172,18 @@ def main(rest):
                         'gate）。关掉 = 每一对都开火，包括「干净支路本来就答错」的那些 —— '
                         '那是在要求模型对一个它没答对的题降置信度。默认开')
     pt.add_argument('--grpo-corr-cand', default='cross', choices=('cross', 'same'),
-                   help='r^corr 那个 hinge 比的是谁的 π。cross（默认 = 已跑过的六条 RL 臂'
+                   help='r^corr 那个 hinge 比的是谁的 π。cross（默认 = 已跑过的既有 RL 基线'
                         '口径，逐位可复现）：π_full(干净端自己采的候选) vs π_mask(退化端自己'
                         '采的候选) —— 两个**不同答案**的概率相减。same：两端都改在干净端那次'
                         '抽样的候选上取 π，与 racd_loss 的 c_f/c_t 同一个对法。cross 有结构'
                         '性死角：gate 要求「干净端答对 ∧ 退化端答错」，hinge 要求「退化端给'
                         '那个错答案的信心 ≥ 干净端给对答案的信心 − m_corr」，后者在干净端'
-                        'π(gold)→1 时恒不成立 ⇒ 训练越成功这一项越熄火（在跑的臂实测 '
+                        'π(gold)→1 时恒不成立 ⇒ 训练越成功这一项越熄火（在跑的配置实测 '
                         'r_corr=−0.0099，只占 r_std=0.1605 的 6%）')
     pt.add_argument('--grpo-task-views', default=None,
                     choices=('all', 'no_target', 'non_gated'),
                     help='答案监督（λ_task 那一项）给到哪些视图。默认 None = 历史口径，'
-                         '所有视图都吃 CE，已跑的六条臂逐位不变。选 same 时这是个真冲突：'
+                         '所有视图都吃 CE，已跑的既有基线逐位不变。选 same 时这是个真冲突：'
                          'gate 为真 ⇒ 干净端采到的就是 gold ⇒ hinge 压的是 π_mask(gold)，'
                          '而 CE 在同一个 logit 上要 π_mask(gold)→1，两项符号相反、互相抵消。'
                          'no_target = RAC/RLCD 原式（反事实视图只进比较项）；non_gated = '
@@ -3194,10 +3193,10 @@ def main(rest):
     pt.add_argument('--grpo-view-weight', default='uniform',
                     choices=('uniform', 'grounded'),
                     help='pg 的视图权重。uniform（默认）= 历史口径，所有视图均匀 mean，'
-                         '既有臂逐位不变。grounded = 「多视图的选择由奖励实现」：每个视图的 '
+                         '既有配置逐位不变。grounded = 「多视图的选择由奖励实现」：每个视图的 '
                          'pg 权重 = relu(该视图平均 r^task − blind 平均 r^task)，blind 槽恒 0 '
                          '且退出答案监督。要 --racd-blind + --racd-views>=3（批次里有 blind 槽）。'
-                         'armFR 用它：在 armF 之上 KL 锚定、只留 r^task、奖励决定视图权重')
+                         'KL 锚定变体用它：在等权基线之上 KL 锚定、只留 r^task、奖励决定视图权重')
     from .losses import DPO_BETA, DPO_LAM_CE
     pt.add_argument('--dpo-beta', type=float, default=DPO_BETA,
                    help='DPO 参考锚强度 β（losses.dpo_loss）。loss=−log σ(β·[chosen 与 rejected '
@@ -3263,7 +3262,7 @@ def main(rest):
                     help='读 --out 里全部 eval_shard*_of_*.json 并成 (pred,p_pos,p_dist) 后走'
                          '原来的 report 尾段。缺片/块不连续/有重叠当场 SystemExit —— '
                          '按缺片的分母出报告等于换了个更小的 test 集，而报告里看不出来。'
-                         '不推理，但仍会载入 ckpt（复用 run_info 复原臂参数那条路径）')
+                         '不推理，但仍会载入 ckpt（复用 run_info 复原配置参数那条路径）')
     pe.add_argument('--eval-keep-bound', choices=('off', 'bound', 'bound_whole'),
                     default='off',
                     help='评估期只留本题绑定器官槽（views.KeepBoundDataset），量「视觉信息'
@@ -3276,7 +3275,7 @@ def main(rest):
                          'gate_frac 的同一条通路），它下面读到「没掉」分不清原因，只当对照。'
                          '无绑定的题（NO_GROUP，实测 15.7%）与绑定器官全不在场的题一个槽'
                          '都不屏，各自单独计数不混进读数。off（默认）= 不套包装，逐位不变。'
-                         '要 RADAR 槽进序列（n_vis>0），direct3d/route 臂当场 SystemExit')
+                         '要 RADAR 槽进序列（n_vis>0），direct3d/route 配置当场 SystemExit')
     pe.set_defaults(fn=cmd_eval)
 
     pf = sub.add_parser('floors', help='只算 ①② 两级地板（零训练）')

@@ -1,4 +1,4 @@
-"""逐题指标 + 与 ①② 地板的配对显著性（plan §6 第 8 条：③ 未显著超过两地板则拒绝报数）。
+"""逐题指标 + 与 ①② 地板的配对显著性（③ 未显著超过两地板则拒绝报数）。
 
 指标按题型（`pack.AnswerSpace.kind`）：
 
@@ -89,8 +89,8 @@ def collect(ds, pred, p_pos=None, p_dist=None):
     预测缺该例 ⇒ `p_key=None`（未覆盖：进 n、不进 acc 分母）。
     键一律 study_id（见 loop._predict / floor.*），与 `compare()` 的地板预测同一约定。
     `rule_class` 直接取 `ds.examples[i][4]`（名单那一列，不是这里现推的）：只有 `finding_*`
-    非空，2026-10-12 起它有 6 个取值 —— 五个极性规则 + `implied_negative_v2`（逐绑定回收的
-    暗示阴性）。切这一列是用户的明确要求：这类标签的含义是「报告没提 ⇒ 没有」，
+    非空，它有 6 个取值 —— 五个极性规则 + `implied_negative_v2`（逐绑定回收的
+    暗示阴性）。单独切这一列的理由：这类标签的含义是「报告没提 ⇒ 没有」，
     要能看见模型在**这一列**上与其他规则差多少，而不是被 finding 族的总数盖住。
     """
     rows = []
@@ -182,7 +182,7 @@ def evaluate(rows):
     🔴 rule_class 是**条目**（study, question）的属性，不是题名的属性：同一个题名在别的卷里
     可以由别的极性规则凭据成立 —— `finding_renal_hypodensities` 在一卷里来自明确否定句、
     在另一卷里来自断言句，完全正常。所以这一列**直接按行切**，不经过 per_q 的分组
-    （旧代码在这里 assert「一个题名只属一个 rule_class」，2026-10-14 的 B 支自检里被真实
+    （旧代码在这里 assert「一个题名只属一个 rule_class」，自检里被真实
     数据否证：三条 rule_class 同时出现在同一题名上。那个假设错在把名单的一列当成题目的属性）。
     """
     per_q = collections.OrderedDict()
@@ -321,7 +321,7 @@ def render_md(title, per_q, by_family, by_rule, by_kind, floor_cmps=None, notes=
             rc, s['n'], s['n_covered'], _f(s['acc'] if kind != 'score' else None)))
     L.append('')
     L.append('`implied_negative_v2` = 暗示阴性里**过两道闸**的那批（所属绑定的两读者齐声反对率'
-             ' ≤ 阈值，且逐条过当前判据档位；名单 `out_inventory/implied_negative_v2_items_keep.tsv`）。'
+             ' ≤ 阈值，且逐条过当前判据档位；见 doc/DATASET_DOC.md 的 implied 逐绑定闸）。'
              '它的标签含义是「报告没提这个病 ⇒ 没有」，所以模型可以在**读报告写法**上拿分而不看病灶：'
              '这一列明显高于同一次运行里 `asserted_positive` / `explicit_negative` 那种'
              '「文本明说」的档，**不能**读成病灶判别能力，只能读成它对报告措辞的拟合。'

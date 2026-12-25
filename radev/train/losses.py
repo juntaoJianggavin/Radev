@@ -13,7 +13,7 @@
   `K−1` 的和式（常数因子吸收进 λ_rps）；报数口径的 RPS 另在 metrics 里定。
 
 温度校准不在这里：训练后按题型在独立 calibration split 上拟合 T，
-并要求 argmax 不变（见任务 #84）。本模块只负责训练损失。
+并要求 argmax 不变。本模块只负责训练损失。
 
 `racd_loss`（`--loss racd`）是 `combined_loss` 之上的**后置阶段**：SFT 用它，RACD
 阶段 1 把同一份逐视图 proper score 当 task 项，再加两条视图之间的比较 hinge。
@@ -98,7 +98,7 @@ def combined_loss(scores, target, kinds, accept_mask=None, row_keep=None):
 
     `row_keep` = `[B]` bool：哪些行进答案监督。给 `racd_loss` 用来把反事实视图摘出去
     （同一行上 CE 要 `c→1`、rank 要 `c ≤ c_full − m`，两个要求符号相反，见 `task_views`）。
-    不给 = 全行同权（历史口径，已跑的两条 RACD 臂是这一种）。
+    不给 = 全行同权（历史口径，已跑的两条 RACD 配置是这一种）。
     """
     if scores.ndim != 2 or target.ndim != 1:
         raise ValueError(f'scores {tuple(scores.shape)} / target {tuple(target.shape)} '
@@ -210,7 +210,7 @@ def racd_loss(scores, target, kinds, view_kind, *, n_views,
     `task_views` 决定**答案监督给到哪些视图**（三值）：
 
     * `'all'` —— 历史口径：每个视图的读出都要是校准的，屏蔽视图与整卷视图同权。已跑
-      的两条臂（`out_racd/2B-oev-*`）是这一种。**它的已知毛病**：`target_mask` 行上
+      的既有基线是这一种。**它的已知毛病**：`target_mask` 行上
       CE 要求 `c→1`，而 rank 项要求 `c_tgt ≤ c_full − m_rank`，两个要求作用在同一份
       logits 上且符号相反 —— 门控为真的组里它们在互相抵消，权重比约 1 : 0.0005。
     * `'no_target'` —— `target_mask` 行退出答案监督，只由 rank 项塑形。这是 RAC
@@ -223,7 +223,7 @@ def racd_loss(scores, target, kinds, view_kind, *, n_views,
     `distractor` 视图在所有口径下都吃 CE：屏蔽无关器官本来就该答得一样（`null` 项要
     的就是不变），两项在这条视图上同向，没有矛盾。
 
-    ── 盲视图项（`lam_blind>0`；默认 0 ⇒ 整段不生效，既有臂逐位不变）──────────────
+    ── 盲视图项（`lam_blind>0`；默认 0 ⇒ 整段不生效，既有基线逐位不变）──────────────
 
     `blind` 视图（`views.VIEW_BLIND`，恒占最后一槽）= **全部**在场视觉槽一次屏掉，
     即「只看题面、不看图」的那一端。它与 rank/null 两项的区别是语义上的：
@@ -239,20 +239,20 @@ def racd_loss(scores, target, kinds, view_kind, *, n_views,
       要求信心差。不加闸就是在「盲了也答对」的题上硬造置信度差 —— 那种题本来就该有信心。
 
     🔴 **`c_full` 在这一项里 detach**。报数口径读的是 full 视图的信心，而 hinge 不 detach 的话
-    梯度会同时把 `c_full` 往上推 —— 那正是 13 条 GRPO 臂赔掉校准的方向（`topECE ≈ conf − acc`，
+    梯度会同时把 `c_full` 往上推 —— 那正是既有 GRPO 基线赔掉校准的方向（`topECE ≈ conf − acc`，
     信心升、准确率不动 ⇒ ECE 直接变差）。detach 之后这一项对 full 视图的信心**零直接梯度**，
     只剩「盲视图必须更不自信」这一头；权重照样更新（`c_blind` 与 `c_full` 共享全部参数），
     改的是「信心必须依赖证据在场」这件事，而不是「信心必须高」。
-    🔴 rank/null 两项**不**跟着改：它们的既有读数已落盘（armA/B/B1/B2/B3/C 六条），
-    动 detach 就动了那六条臂的数值，不再是逐位复现。
+    🔴 rank/null 两项**不**跟着改：它们的既有读数已落盘，
+    动 detach 就动了那些基线的数值，不再是逐位复现。
 
     🔴 **盲视图无条件退出答案监督**（不看 `task_views`）：要求「什么证据都没有」的读出答对，
     就是在教语言先验 —— 与这一项存在的理由正好相反。它和 target/distractor 不同：那两个是
     「证据被削了一部分」，答对仍是合法要求（所以 `'all'` 口径下它们吃 CE）；blind 是「证据
     全没了」，答对只能靠猜。⇒ `task_keep` 在 `VIEWS=4 + blind` 下 ≈ 3/4，而**吃 CE 的那三行
-    正是 `VIEWS=3` 那三个视图** ⇒ 与 armC/armD 的答案监督行集逐位同构。
+    正是 `VIEWS=3` 那三个视图** ⇒ 与 VIEWS=3 基线的答案监督行集逐位同构。
 
-    ── 逐行可靠性项（`lam_cal>0`；默认 0 ⇒ 整段不生效，既有六条臂逐位不变）────────
+    ── 逐行可靠性项（`lam_cal>0`；默认 0 ⇒ 整段不生效，既有基线逐位不变）────────
 
     `lam_cal · mean_rows v(π_q)·(p_max − y)²`，`y = 1[argmax == gold]`。训练期 gold 已知，
     这是 p_max → E[y|x] 的 strictly proper 目标：**直接拿 eval 口径当损失**，不是事后 TS，
@@ -260,7 +260,7 @@ def racd_loss(scores, target, kinds, view_kind, *, n_views,
     `y` 三型一律是**精确命中**，score 不用 `_quality` 的有序档距：判据里的 `偏差_score` /
     `信心ECE_score` 就是按 `acc_score`（精确命中）算的，损失与报数口径必须同一个 0/1。
 
-    * 为什么必须有它：`out_logs/ts_ceiling.py` 实测 armD 上做完美温度标定只能再吃掉
+    * 为什么必须有它：实测在 VIEWS=3 基线上做完美温度标定只能再吃掉
       noul 8% / choice 12% / score 31% 的 ECE，**残差占比 69~92%** ⇒ 残余在形状不在尺度，
       任何单参数（或仿射）读出都拿不到，只有把「信心 = 答对概率」写进损失才动得到形状。
     * 🔴 **只在槽 0（full 视图）上算**：反事实/盲视图的读出天然是「证据被削掉之后」的分布，
@@ -268,11 +268,11 @@ def racd_loss(scores, target, kinds, view_kind, *, n_views,
       下 CE 与 rank 已经在这个坑里，见上面那段 1 : 0.0005 的权重比）。报数读的是 full 视图，
       要校准的也就是 full 视图。
     * 与 CE 的对抗是本项唯一真风险：CE 要 p_max→1，这一项要 p_max→E[y]。处理方式不在这里，
-      在调用方 —— `--racd-cal-warm` 做两阶段点火（前 N 步 λ_cal=0 走纯 armF，之后线性升到
+      在调用方 —— `--racd-cal-warm` 做两阶段点火（前 N 步 λ_cal=0 走基线口径，之后线性升到
       目标 λ），所以传进来的 `lam_cal` 是**已经乘好 ramp 的当步值**。
     * `cal_mode='pi'` 用训练侧先验 π_q（`--racd-prior-table`，只由 train+val 标签算、不碰 test
       ⇒ 不构成 oracle-on-test）给行加权：带内 `v=1`，带外 `v=cal_pi_w`（**不是 0**：摘掉带外
-      行等于同时改了 batch 构成，与 armF 就不止差一项了）。`cal_mode='flat'` 是它的对照。
+      行等于同时改了 batch 构成，与等权基线就不止差一项了）。`cal_mode='flat'` 是它的对照。
     * 诊断键 `cal/cal_y/cal_w/cal_off` 条件挂出（λ_cal=0 时 train_log.jsonl 逐位不变，与 blind
       那六个键同一条纪律）。`cal_y` = full 视图行的答对率，`cal_off` = π 带外行占比。
       这两列是「质量 >3% 的单元不得靠整体压信心换 ECE」那条护栏的训练侧对应物：
@@ -291,7 +291,7 @@ def racd_loss(scores, target, kinds, view_kind, *, n_views,
         raise ValueError(f'cal_mode={cal_mode!r} 应为 flat/pi')
     if cal_mode == 'pi' and lam_cal > 0 and cal_prior is None:
         raise ValueError('cal_mode=pi 要 cal_prior（逐组 π_q 向量）—— '
-                         '没有它 v(π_q) 无从算起，静默退回 flat 会把两条臂混成一个口径')
+                         '没有它 v(π_q) 无从算起，静默退回 flat 会把两个配置混成一个口径')
     if cal_pi_hi < cal_pi_lo:
         raise ValueError(f'cal_pi_hi={cal_pi_hi} < cal_pi_lo={cal_pi_lo} —— 带是空集，'
                          '等于只在带外加权（方向反了）')
@@ -603,14 +603,14 @@ def grpo_loss(scores, target, kinds, accept_mask=None, *, ref_scores=None,
     （`beta=0` 时不需要）。
 
     `corr_cand` 定 r^corr 那个 hinge 比的是**谁的**概率：
-    * `cross`（默认 = 已跑过的六条 RL 臂口径，逐位可复现）：`c0=π_full(full 视图自己采到的
+    * `cross`（默认 = 已跑过的六条 RL 配置口径，逐位可复现）：`c0=π_full(full 视图自己采到的
       候选)`、`c1=π_mask(mask 视图自己采到的候选)` —— 两个**不同答案**的概率相减。
     * `same`：候选号取干净视图那一次抽样，两端都在它上取 π —— 与 `racd_loss` 的
       `c_f/c_t`（losses 里同一段 `gather(1, ix)`，同候选跨视图）同一个对法。
     选 `cross` 时 hinge 有个**结构性死角**：gate 要求「干净端答对、退化端答错」，
     而 `c1 − c0 + m > 0` 要求「退化端给那个错答案的信心 ≥ 干净端给对答案的信心 − m」；
     后者随模型变好而越来越难满足（干净端 π(gold)→1 时恒不成立），所以 r^corr 会在
-    训练中途自己熄火 —— 实测在跑的臂 r_corr=−0.0099，只占 r_std=0.1605 的 6%。
+    训练中途自己熄火 —— 实测在跑的配置 r_corr=−0.0099，只占 r_std=0.1605 的 6%。
 
     `task_views`（默认 `None` = 历史口径，逐位不变）决定**答案监督给到哪些视图**，
     取值与 `racd_loss` 同名参数一致（`all`/`no_target`/`non_gated`）。它存在的全部理由
@@ -621,17 +621,17 @@ def grpo_loss(scores, target, kinds, accept_mask=None, *, ref_scores=None,
     `non_gated` 只摘**组内任一次 rollout 开了闸**的那些行 —— 判据是 `gate.any(dim=1)`
     而不是 racd 的逐组标量，因为这里的 gate 逐 (组, 样本) 算，只要有一次开火冲突就已经
     落在那一份 logits 上了。`None` 与 `'all'` 等价，且 `row_keep` 保持 `None`（不是全 True
-    的张量），所以既有的六条臂走的还是同一个调用。
+    的张量），所以既有的六个配置走的还是同一个调用。
 
-    `w_task`（默认 1.0 = RAC Eq.11 原文，既有臂逐位不变）是 r̃ 里 r^task 的权重：
+    `w_task`（默认 1.0 = RAC Eq.11 原文，既有配置逐位不变）是 r̃ 里 r^task 的权重：
     `r̃ = w_task·r^task + λ_rank·r^rank + λ_corr·r^corr`。它存在的理由见 `GRPO_W_TASK`
     的注记 —— `_reward` 是答案型 ⇒ `E_p[r]` 对 p 线性 ⇒ 单纯形上顶点最优 ⇒ 这一项
     是**纯锐化**，与提校准反向，而 λ_task/β/λ_corr 都改不了它的方向，只能改走多快。
     `w_task=0` 时 pg 只携带 r^corr 的反事实信号；`_reward` **照常算**（gate 的
     `r0>r1` 与 `task_views='non_gated'` 的筛选都读 rt），diag 的 `r_task` 也照记原值
-    ⇒ 跨臂可比，而 `r_mean` 从此等于 `w_task·r_task + λ_rank·r_rank + λ_corr·r_corr`。
+    ⇒ 跨配置可比，而 `r_mean` 从此等于 `w_task·r_task + λ_rank·r_rank + λ_corr·r_corr`。
     读数上会变的只有一处：整组一次都没开闸时 r̃≡0 ⇒ sd=0 ⇒ adv=0，所以 `adv_nz`
-    会显著低于 w_task=1 的臂 —— 那是「这道题没有反事实可说」，不是零梯度 bug。
+    会显著低于 w_task=1 的配置 —— 那是「这道题没有反事实可说」，不是零梯度 bug。
     """
     if scores.ndim != 2 or target.ndim != 1:
         raise ValueError(f'scores {tuple(scores.shape)} / target {tuple(target.shape)} '
@@ -674,7 +674,7 @@ def grpo_loss(scores, target, kinds, accept_mask=None, *, ref_scores=None,
             raise ValueError('同一组的 M 个视图 target 不一致 —— 视图只改证据，不改答案')
     elif lam_corr > 0:
         raise ValueError(f'lam_corr={lam_corr} > 0 要多视图批次（--racd-views>=2）；'
-                         '单视图臂请设 --grpo-lam-corr 0')
+                         '单视图配置请设 --grpo-lam-corr 0')
     else:
         B = scores.size(0)
 

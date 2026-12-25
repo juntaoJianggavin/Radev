@@ -1,7 +1,7 @@
 """RADAR 器官嵌入 (36×256) -> LLM 输入空间 (36×D_llm) 的 projector。
 
-形状照 Hulu-Med 的 `build_mlp`：`Linear(256, D) -> GELU -> Linear(D, D)`（plan 步骤 5）。
-与它不同的三处，都是 Jev 数据的形状要求的：
+形状照 Hulu-Med 的 `build_mlp`：`Linear(256, D) -> GELU -> Linear(D, D)`。
+与它不同的三处，都是决策题数据的形状要求的：
 
 1. **固定 36 个槽位**。`ORGANS`（`radar_encoder.py`）的顺序就是特征矩阵的行序 ——
    无论这 36 行来自 stage 1 缓存 npz（`cache.py`）还是训练进程里现算
@@ -14,20 +14,19 @@
    `has_feat=False` 的槽上 id 嵌入照样加，所以「缺这个器官」与「有这个器官但特征弱」
    是两种不同的输入。
 3. **一条 study 一次前向**：`[B,36,256] -> [B,36,D]`，36 个槽全给 LLM，不按题做注意力
-   限制。plan §3.4 的 `radar_organ -> section -> disease` 映射表（哪些题该只看哪几个
-   槽）是 v2 的事 —— 题面 instructions 里带器官英文名（`criteria.ORGAN_EN`），
-   v1 让模型自己从题面里找器官。
+   限制。题面 instructions 里带器官英文名（`criteria.ORGAN_EN`），模型自己从题面里
+   找器官；题名到器官的绑定另见仓库根 `organ_map.tsv`（`--organ-map`）。
 4. **`has_whole=True` 时多一个第 37 槽**：RADAR+（`radar_ft` 身份）的整图分支向量
    —— 一个 token 池化全部 patch，无滑窗（`radar_encoder.infer_whole`）。它排在器官行
    之后，走同一个 MLP 与同一套槽位 id 嵌入，所以「整图」对模型来说就是第 37 个槽位；
    它与器官槽不同源（预处理窗宽都不一样，见 `volume.py`），因此 id 嵌入必须存在 ——
    不然模型分不清第 37 行是「又一个器官」还是「全图摘要」。
 
-5. **`index=False` 时把槽位身份整个撤掉**（A1 消融「anatomically indexed organ ledger」）：
+5. **`index=False` 时把槽位身份整个撤掉**（去解剖索引消融「anatomically indexed organ ledger」）：
    第 2 条那个 `nn.Embedding(n_tok, D)` 换成**一个共享向量**加到每个槽上。这不是「删掉
    一个可学偏置」那么轻 —— 单个共享向量被 MLP 末层的 bias 完全吸收，所以对模型就是
    「没有任何一列携带器官身份」；身份的另一半（第 20 行永远是肝这种**固定行序**）由
-   `dataset.py` 的逐 study 置换（`--slot-perm`）撤掉，两半都在才算这条臂。36 行向量、
+   `dataset.py` 的逐 study 置换（`--slot-perm`）撤掉，两半都在才算这条配置。36 行向量、
    MLP、`missing` 占位一律不动 —— 撤的是索引，不是内容。
 
 🔴 本模块**不读缓存、不读权重**：输入是 numpy 都能给的张量，`dataset.py` /

@@ -1,17 +1,17 @@
 #!/usr/bin/env python
-"""Part A 步骤 4 —— stage 1 缓存：RADAR 冻结编码器的逐 study 产物。
+"""stage 1 缓存：RADAR 冻结编码器的逐 study 产物。
 
     plan（CPU，秒级）                                      run（GPU，逐片 worker）
-      out_dataset_final_sym/{train_val,test}.json ──┐       shards/part_<k>.txt
+      data/iid/{train_val,test}.json ───────────────┐       shards/part_<k>.txt
       keep TSV（split 列）+ geometry_scan.json ─────┼─> shards/ └─> <sha12>/<split>/<sid>.npz
                                                      │   part_<k>.txt
                                                      └   plan.json / .ngpu
 
-产物布局（根目录默认 feature_cache/，与 parity_demo / geometry_scan 同根）：
-    <sha12>/meta.json             encoder 身份 + 特征列语义（a15 的锚点）
+产物布局（根目录默认 feature_cache/，与 geometry_scan.json 同根）：
+    <sha12>/meta.json             encoder 身份 + 特征列语义（身份断言的锚点）
     <sha12>/<split>/<sid>.npz     逐 study 张量，见 _save_npz
     shards/part_<k>.txt           每行 `split/sid`（LPT 按 n_windows 降序贪心均衡）
-    shards/.ngpu                  切分时的片数（片数-切分绑定；与 run_review_8gpu.sh 同款）
+    shards/.ngpu                  切分时的片数（片数-切分绑定）
     shards/plan.json              计划元数据（逐片 / 逐 split 计数 + 源文件 sha256）
     logs/summary_shard<k>.json    每片汇总（脚本侧把 stdout 写 logs/shard_<k>.log）
 
@@ -23,23 +23,23 @@ npz 键（列的定序语义靠 meta.json 的 organs / prob_items，不靠任何
     has_whole  bool              整图向量是否有效（上游整图支路无滑窗、每卷恰好评一次）
     probs      float32[K]       官方 20 征象的正例概率（K ≤ 20，缺项不进数组）
     prob_keys  str[K]           probs 第 i 项是哪个征象 —— 对齐 probs 的唯一凭据
-    sag_voxels float32          stitched_mask 胆囊体素数（上游 :548-561 那一列）
+    sag_voxels float32          stitched_mask 胆囊体素数（上游掩膜统计那一列）
     n_windows  int32            实际滑窗数（几何扫描给的是上界，crop 之后才是真值）
     organ_box  int16[36,6]      器官分位点 bbox（z0,z1,y0,y1,x0,x1 含界；-1=mask 里无该类）
     organ_zprof int32[36,D]     逐层器官体素计数（D=96 padded 层数；mask 感知选层的唯一依据）
 
 三条不许含糊的点：
-1. a15：meta.json 的 (encoder_identity, ckpt_sha256, n_tensors_visual, organs, prob_items,
+1. 身份断言：meta.json 的 (encoder_identity, ckpt_sha256, n_tensors_visual, organs, prob_items,
    text_emb_sha256) 与本次加载的不一致 → 拒绝续跑。特征列的语义错了不会报错，
    只会让下游学一列错位的东西。
 2. 原子写：npz 与 meta.json 都走 tmp + os.replace —— 中断留下半个文件，下次续跑就会
-   拿它当真值（run_review 的 _check_resume_compat 同一课）。
+   拿它当真值（续跑兼容性检查同一课）。
 3. 逐例失败不致命（记 failed_shard<k>.txt 后继续），但会在片尾汇总与脚本对账里显形。
 
-`--encoder radar_ft` 的两处后果（本次决定「只跑 finetuned」，a17）：
+`--encoder radar_ft` 的两处后果（发布口径只跑 finetuned）：
 * 中文文本嵌入 `.pt` 与英文文本塔不同源 ⇒ probs 无法在本步产出。这里**不加载文本塔**、
   以 `test_items=[]` 跑滑窗，probs 写空数组，meta 记 `probs_pending` + 待重算的 20 项。
-  概率是 (feats, text_feat, temp) 的纯函数 ⇒ ② 级地板从缓存离线重算（任务 #60），
+  概率是 (feats, text_feat, temp) 的纯函数 ⇒ ② 级地板从缓存离线重算，
   不需要第二遍 GPU。
 * 整图向量 `whole_feat` 只能在这一步产出（预处理与器官支路不同，见 volume.py）。
 """
@@ -244,7 +244,7 @@ def cmd_plan(args) -> int:
     n_total = len(entries)
     win_total = sum(e[2] for e in entries)
     extra = n_scan - n_total
-    print(f'[cache/plan] encoder={args.encoder}（a17：只决定 shard/ 与 plan.json 的口径，'
+    print(f'[cache/plan] encoder={args.encoder}（只决定 shard/ 与 plan.json 的口径，'
           f'数值身份在 run 里核对）')
     print(f'[cache/plan] 终版 JSON 现算 {n_total} 卷（' +
           ' '.join(f'{s} {n}' for s, n in by_split.items()) +
@@ -261,7 +261,7 @@ def cmd_plan(args) -> int:
             with open(pp, encoding='utf-8') as f:
                 cur_enc = json.load(f).get('encoder')
             if cur_enc != args.encoder:
-                raise SystemExit(f'a17 拒绝续跑：{pp} 的 encoder={cur_enc!r} != 本次 '
+                raise SystemExit(f'编码器身份不符，拒绝续跑：{pp} 的 encoder={cur_enc!r} != 本次 '
                                  f'{args.encoder!r} —— 切分与编码器不同源，换 --out 或先归档')
     else:
         print(f'[cache/plan] 重切：{why}')
@@ -325,7 +325,7 @@ def cmd_plan(args) -> int:
 
 
 def _ensure_meta(meta_path: str, payload: dict) -> None:
-    """a15：身份不一致就拒绝续跑；不存在则独占创建（多 worker 并发起跑也安全）。"""
+    """身份不一致就拒绝续跑；不存在则独占创建（多 worker 并发起跑也安全）。"""
     if os.path.exists(meta_path):
         with open(meta_path, encoding='utf-8') as f:
             cur = json.load(f)
@@ -333,7 +333,7 @@ def _ensure_meta(meta_path: str, payload: dict) -> None:
                   'prob_items', 'probs_pending', 'text_emb_sha256', 'has_whole'):
             if cur.get(k) != payload.get(k):
                 raise SystemExit(
-                    f'a15 拒绝续跑：{meta_path} 的 {k} 与本次加载不一致\n'
+                    f'身份不一致，拒绝续跑：{meta_path} 的 {k} 与本次加载不一致\n'
                     f'  盘上: {cur.get(k)}\n  本次: {payload.get(k)}\n'
                     '  缓存的列语义变了 —— 换输出根目录或先归档旧目录，不要混写')
         if cur.get('ckpt_path') != payload['ckpt_path']:
@@ -354,7 +354,7 @@ def _ensure_meta(meta_path: str, payload: dict) -> None:
         bad = [k for k in payload if cur.get(k) != payload.get(k)]
         if bad:
             raise SystemExit(
-                f'a15 拒绝续跑：meta.json 被并发写入了不同的 ({", ".join(bad)})')
+                f'身份不一致，拒绝续跑：meta.json 被并发写入了不同的 ({", ".join(bad)})')
     finally:
         os.unlink(tmp)
 
@@ -487,7 +487,7 @@ def cmd_run(args) -> int:
     model, info = cls.from_pretrained(ckpt, identity=enc, device=args.device)
     if info['n_tensors_visual'] != ident['n_tensors']:
         raise SystemExit(f"视觉张量 {info['n_tensors_visual']} != 身份 {enc} 的 "
-                         f"{ident['n_tensors']}（a17）")
+                         f"{ident['n_tensors']}（身份不符）")
 
     probs_pending = ident['text_lang'] != 'zh'
     text_emb_path = None
@@ -538,7 +538,7 @@ def cmd_run(args) -> int:
           f'ckpt={os.path.basename(ckpt)} sha256={sha12}…', flush=True)
     if probs_pending:
         print('[cache/run] ⚠️ 本支不产 probs（英文文本塔不在本步）：npz 的 probs/prob_keys '
-              '是空数组，20 项概率由离线重算补（任务 #60）', flush=True)
+              '是空数组，20 项概率由离线重算补', flush=True)
     for i, line in enumerate(lines, 1):
         split, sid = line.split('/', 1)
         dst = os.path.join(root, split, f'{sid}.npz')
@@ -619,11 +619,11 @@ def main(argv=None) -> int:
     pp.add_argument('--scan', default=DEFAULT_SCAN,
                     help='geometry_scan.json（与编码器无关，两支共用）')
     pp.add_argument('--train-json', default=DEFAULT_TRAIN_JSON, dest='train_json',
-                    help='终版训练集（默认 out_dataset_final_sym/train_val.json）')
+                    help='终版训练集（默认 data/iid/train_val.json）')
     pp.add_argument('--eval-json', default=DEFAULT_EVAL_JSON, dest='eval_json',
-                    help='终版测试集（默认 out_dataset_final_sym/test.json）')
+                    help='终版测试集（默认 data/iid/test.json）')
     pp.add_argument('--encoder', default=DEFAULT_ENCODER, choices=sorted(RE.ENCODER_IDENTITIES),
-                    dest='encoder', help=f'a17 声明用哪一支；默认 {DEFAULT_ENCODER}')
+                    dest='encoder', help=f'声明用哪一支编码器；默认 {DEFAULT_ENCODER}')
     pp.add_argument('--ngpu', type=int, default=8, help='片数；一个 worker 一片')
     pp.set_defaults(fn=cmd_plan)
 
@@ -640,7 +640,7 @@ def main(argv=None) -> int:
     pr.add_argument('--ngpu', type=int, required=True)
     pr.add_argument('--out', default=DEFAULT_OUT)
     pr.add_argument('--encoder', default=DEFAULT_ENCODER, choices=sorted(RE.ENCODER_IDENTITIES),
-                    help=f'a17：声明编码器身份；默认 {DEFAULT_ENCODER}')
+                    help=f'声明编码器身份；默认 {DEFAULT_ENCODER}')
     pr.add_argument('--ckpt', default=None,
                     help='默认按 --encoder 取 CKPT_BY_IDENTITY（给了就两样一起核对）')
     pr.add_argument('--text-emb', default=None, dest='text_emb',

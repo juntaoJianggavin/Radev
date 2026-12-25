@@ -1,22 +1,22 @@
 {
  "train": {
-  "total": 168093,
-  "n_studies": 15178,
+  "total": 168109,
+  "n_studies": 15180,
   "type": {
-   "noul": 112322,
-   "choice": 47798,
-   "score": 7973
+   "noul": 112336,
+   "choice": 47799,
+   "score": 7974
   },
   "fam": {
-   "finding": 104499,
-   "organ": 35988,
+   "finding": 104513,
+   "organ": 35989,
    "triage": 2955,
    "newq": 15956,
-   "score": 7973,
+   "score": 7974,
    "side": 722
   },
   "organ": {
-   "liver": 7622,
+   "liver": 7623,
    "lower": 5711,
    "gastrointestinal": 4881,
    "kidneys": 4741,
@@ -26,28 +26,28 @@
    "gallbladder": 1709
   },
   "finding_disease": {
-   "gallstones": 9044,
-   "atelectasis": 7397,
-   "renal_hypodensities": 7200,
+   "gallstones": 9045,
+   "atelectasis": 7398,
+   "renal_hypodensities": 7201,
    "surgically_absent_gallbladder": 7014,
-   "bowel_obstruction": 6787,
-   "hydronephrosis": 6344,
-   "biliary_ductal_dilation": 5996,
-   "renal_cyst": 5554,
-   "metastatic_disease": 5220,
+   "bowel_obstruction": 6788,
+   "hydronephrosis": 6345,
+   "biliary_ductal_dilation": 5997,
+   "renal_cyst": 5555,
+   "metastatic_disease": 5221,
    "anasarca": 5021,
-   "pleural_effusion": 4963,
+   "pleural_effusion": 4965,
    "atherosclerosis": 4613,
-   "free_air": 3569,
+   "free_air": 3570,
    "abdominal_aortic_aneurysm": 3459,
-   "hepatic_steatosis": 3009,
-   "lymphadenopathy": 2895,
+   "hepatic_steatosis": 3010,
+   "lymphadenopathy": 2896,
    "ascites": 2080,
    "fracture": 1875,
    "submucosal_edema": 1835,
    "pancreatic_atrophy": 1788,
    "appendicitis": 1766,
-   "cardiomegaly": 1108,
+   "cardiomegaly": 1109,
    "coronary_calcification": 1080,
    "hiatal_hernia": 999,
    "osteopenia": 971,
@@ -58,11 +58,11 @@
    "aortic_valve_calcification": 155
   },
   "finding_pos": {
-   "atelectasis": 7074,
-   "renal_cyst": 4834,
+   "atelectasis": 7075,
+   "renal_cyst": 4835,
    "atherosclerosis": 4369,
-   "renal_hypodensities": 3373,
-   "pleural_effusion": 2304,
+   "renal_hypodensities": 3374,
+   "pleural_effusion": 2305,
    "hepatic_steatosis": 1623,
    "biliary_ductal_dilation": 1574,
    "ascites": 1551,
@@ -78,7 +78,7 @@
    "hydronephrosis": 551,
    "splenomegaly": 485,
    "cardiomegaly": 468,
-   "metastatic_disease": 465,
+   "metastatic_disease": 466,
    "thrombosis": 436,
    "prostatomegaly": 396,
    "surgically_absent_gallbladder": 358,
@@ -91,7 +91,7 @@
   },
   "other_topic": {
    "diverticulum_gastrointestinal": 2972,
-   "atelectasis": 2575,
+   "atelectasis": 2576,
    "hernia_site_abdominal": 1634,
    "compartment_lymph": 1237,
    "wall_change_gastrointestinal": 1225,
@@ -269,15 +269,15 @@
   }
  },
  "val": {
-  "total": 55175,
-  "n_studies": 5009,
+  "total": 55177,
+  "n_studies": 5010,
   "type": {
-   "noul": 36926,
+   "noul": 36928,
    "choice": 15702,
    "score": 2547
   },
   "fam": {
-   "finding": 34313,
+   "finding": 34315,
    "newq": 5198,
    "score": 2547,
    "organ": 11847,
@@ -295,7 +295,7 @@
    "gallbladder": 620
   },
   "finding_disease": {
-   "gallstones": 3046,
+   "gallstones": 3047,
    "atelectasis": 2414,
    "surgically_absent_gallbladder": 2378,
    "renal_hypodensities": 2367,
@@ -306,7 +306,7 @@
    "metastatic_disease": 1708,
    "anasarca": 1688,
    "pleural_effusion": 1578,
-   "atherosclerosis": 1433,
+   "atherosclerosis": 1434,
    "free_air": 1211,
    "abdominal_aortic_aneurysm": 1076,
    "hepatic_steatosis": 919,
@@ -762,49 +762,6 @@
    "extent_prostate": 1,
    "abdominal_aortic_aneurysm": 1,
    "vascular_relation_prostate": 1
-  }
- },
- "UNKNOWN": {
-  "total": 18,
-  "n_studies": 3,
-  "type": {
-   "noul": 16,
-   "choice": 1,
-   "score": 1
-  },
-  "fam": {
-   "finding": 16,
-   "organ": 1,
-   "score": 1
-  },
-  "organ": {
-   "liver": 1
-  },
-  "finding_disease": {
-   "gallstones": 2,
-   "pleural_effusion": 2,
-   "biliary_ductal_dilation": 1,
-   "bowel_obstruction": 1,
-   "cardiomegaly": 1,
-   "free_air": 1,
-   "hepatic_steatosis": 1,
-   "hydronephrosis": 1,
-   "lymphadenopathy": 1,
-   "renal_cyst": 1,
-   "renal_hypodensities": 1,
-   "atelectasis": 1,
-   "metastatic_disease": 1,
-   "atherosclerosis": 1
-  },
-  "finding_pos": {
-   "renal_cyst": 1,
-   "renal_hypodensities": 1,
-   "atelectasis": 1,
-   "metastatic_disease": 1,
-   "pleural_effusion": 1
-  },
-  "other_topic": {
-   "atelectasis": 1
   }
  }
 }

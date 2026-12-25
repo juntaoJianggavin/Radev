@@ -1,4 +1,4 @@
-"""三级地板里的 ①②（plan §3 表、步骤 5–6「都不需要训练」）。
+"""三级地板里的 ①②（两级都不需要训练）。
 
 ① `majority` —— state-only 的**无训练退化形**。逐题在**拟合集**（现在默认是合并后的
    `train+val`，见 `loop --train-split`）上数类频，评估集照搬多数类。它就是
@@ -8,7 +8,7 @@
    bal_acc / 逐题 AUROC，不是看 acc。（③ 的 state-only 模式另有 `dataset.n_vis=0`
    走同一份训练代码，那是**训练过的** ①，与这里这个零参数版并存、分别报告。）
 ② `radar-cosine` —— RADAR 自带分类读出（`logits = image_feat @ text_feat.T`，逐病二元概率），
-   **无 LLM**。读 stage 1 缓存的 `probs`/`prob_keys`（官方 20 项逐例概率，plan §1）。
+   **无 LLM**。读 stage 1 缓存的 `probs`/`prob_keys`（官方 20 项逐例概率）。
    覆盖范围只有「noul 题 ∧ 病名 ∈ 官方 20 项」—— 其余题型/9 个 RADAR 没有的病
    一律计 uncovered 并逐类计数，**不猜、不填零**。
 
@@ -16,8 +16,7 @@
 ② 另带 `p_pos` = 该题 Yes 列的概率，索引恒为 1；符号版 a/b 同列序），供 `metrics.py`
 做与 ③ 的配对显著性（McNemar）。
 
-落盘位置由调用方给（`out_train/…`）—— **不写 `out_v3/`**：出厂目录只读，
-plan §6-8 那句「写进 manifest 的 floors」待用户点头后才做。
+落盘位置由调用方给 —— **不写源记录目录**：源目录只读。
 """
 from __future__ import annotations
 
@@ -105,7 +104,7 @@ def _prob_lookup(ds):
 def radar_floor(eval_ds):
     """② RADAR 官方逐病二元概率。只有 noul 题 ∧ 病名在 `prob_keys` 里才给预测。"""
     if eval_ds.feats_mode != 'cache':
-        extra = '（纯 2D 臂不读 3D 特征）' if eval_ds.feats_mode == 'none' else ''
+        extra = '（纯 2D 配置不读 3D 特征）' if eval_ds.feats_mode == 'none' else ''
         raise SystemExit(f'radar-cosine 地板需要 feats=cache 的 npz probs，'
                          f'当前 feats={eval_ds.feats_mode}{extra}')
     get = _prob_lookup(eval_ds)
