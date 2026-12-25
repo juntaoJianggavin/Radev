@@ -195,8 +195,6 @@ finding diseases; Score MAE/KRPS/QWK are over levels 0–4. **Bold** = best in c
 
 ### CT-Verdict-OOD (external volumes, prediction-only)
 
-Noul Acc/mAUC are evaluated on the balanced finding subset (1,194 cells, 24 diseases); Choice and Score use the full OOD test set (801 choice, 59 score).
-
 | Model | Noul Acc↑ | Noul mAUC↑ | Choice Acc↑ | Choice mAUC↑ | Score MAE↓ | Score KRPS↓ |
 |---|---|---|---|---|---|---|
 | LLaVA-Med-7B | 35.80 | 55.80 | 17.60 | 58.50 | 0.65 | 0.15 |
