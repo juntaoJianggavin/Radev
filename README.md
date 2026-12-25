@@ -265,11 +265,31 @@ in-place (`python -m radev ...`); no build step.
 
 ## Evaluation
 
+### 1. Assemble the run directory
+
+The engine loads `<run>/ckpt_last.pt` and takes the architecture, data/cache paths and
+organ/evidence flags from `<run>/run_info.json`. The published file is named
+`radev_<size>.pt`, so rename it while assembling the directory:
+
 ```bash
-RUN=<ckpt_dir> bash evaluate.sh                                    # IID test
-# OOD: set run_info.json "eval_json" to data/ood/test.jsonl.gz in <ckpt_dir> (the engine forces
+huggingface-cli download Gavinnnnnnnn/Radev-2B --local-dir Radev-2B
+mkdir -p run
+cp Radev-2B/radev_2b.pt   run/ckpt_last.pt
+cp Radev-2B/run_info.json run/run_info.json
+```
+
+Use `Radev-0.8B` / `radev_0.8b.pt` or `Radev-4B` / `radev_4b.pt` for the other scales.
+The paths inside `run_info.json` are release-relative, so run the commands below from the
+repository root with `data/`, `feature_cache`, `slice_cache` and `organ_map.tsv` in place;
+`RUN` itself may be an absolute path anywhere.
+
+### 2. Run inference
+
+```bash
+RUN=$PWD/run bash evaluate.sh                                    # IID test
+# OOD: set "eval_json" to data/ood/test.jsonl.gz in run/run_info.json (the engine forces
 # eval_json from run_info; the EVAL_JSON env is ignored), then run the same command.
-python analysis/verdict_metrics.py <ckpt_dir> data/iid/test.jsonl.gz  # ECE / Brier / KRPS
+python analysis/verdict_metrics.py $PWD/run data/iid/test.jsonl.gz  # ECE / Brier / KRPS
 ```
 
 `evaluate.sh` writes per-question verdicts (`verdicts_*.jsonl`) and `report_test.md`
@@ -364,7 +384,7 @@ After the weights are in place, build the organ-feature cache with `GO=1 bash bu
 ```
 radev/                  model, training loop, losses, evaluation engine
 analysis/               verdict_metrics.py (ECE / Brier / KRPS)
-data/                   benchmark JSON + flat JSONL (from HF; git-ignored)
+data/                   benchmark splits, gzip JSONL (from HF; git-ignored)
 doc/                    dataset documentation, statistics, remap tables
 assets/                 figures
 run_*.sh, evaluate.sh   stage launchers and inference
