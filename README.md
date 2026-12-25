@@ -292,7 +292,7 @@ loss weights) are documented in the launchers and `python -m radev train --help`
 
 | Asset | Env override | Notes |
 |---|---|---|
-| Language hosts (Qwen3.5 family) | `LLM_ROOT` | `pretrained/Qwen3.5-{0.8B,2B}` |
+| Language hosts (Qwen3.5 family) | `LLM_ROOT` | `pretrained/Qwen3.5-{0.8B,2B,4B}` |
 | Frozen 3D encoder + text embedding | `RADAR_CKPT_ROOT` | `checkpoint_radar_plus_finetuned.pth`, `infer_text_embedding.pt` |
 | Organ-feature / slice caches | `VISUAL_ROOT`, `SLICE_ROOT` | rebuild with `build_features.sh` |
 | CT volumes | `RADEV_IMAGE_ROOT` | see Data preparation |
@@ -313,15 +313,17 @@ Expected layout (defaults shown; override with the env vars above):
 <repo>/
 ├── pretrained/                      # LLM_ROOT
 │   ├── Qwen3.5-0.8B/                # HF-format model dir (config.json, weights, tokenizer)
-│   └── Qwen3.5-2B/
+│   ├── Qwen3.5-2B/
+│   └── Qwen3.5-4B/
 └── radar_ckpt/                      # RADAR_CKPT_ROOT
     ├── checkpoint_radar_plus_finetuned.pth   # frozen 3D encoder, identity radar_ft
     └── infer_text_embedding.pt               # organ text embedding
 ```
 
 **1. Language hosts (Qwen3.5 family).** Obtain the official base checkpoints
-[`Qwen/Qwen3.5-0.8B`](https://huggingface.co/Qwen/Qwen3.5-0.8B) and
-[`Qwen/Qwen3.5-2B`](https://huggingface.co/Qwen/Qwen3.5-2B) from the Qwen organization on
+[`Qwen/Qwen3.5-0.8B`](https://huggingface.co/Qwen/Qwen3.5-0.8B),
+[`Qwen/Qwen3.5-2B`](https://huggingface.co/Qwen/Qwen3.5-2B) and
+[`Qwen/Qwen3.5-4B`](https://huggingface.co/Qwen/Qwen3.5-4B) from the Qwen organization on
 Hugging Face and place each as a standard HF model directory under `LLM_ROOT` (default
 `pretrained/`). Download with the matching official repo id, e.g.:
 
@@ -329,10 +331,11 @@ Hugging Face and place each as a standard HF model directory under `LLM_ROOT` (d
 pip install -U "huggingface_hub[cli]"
 huggingface-cli download Qwen/Qwen3.5-2B --local-dir pretrained/Qwen3.5-2B
 huggingface-cli download Qwen/Qwen3.5-0.8B --local-dir pretrained/Qwen3.5-0.8B
+huggingface-cli download Qwen/Qwen3.5-4B --local-dir pretrained/Qwen3.5-4B
 # or set LLM_ROOT to an existing model directory
 ```
 
-Only the sizes you actually run are required (the published checkpoints use 0.8B and 2B).
+Only the sizes you actually run are required (the published checkpoints use 0.8B, 2B and 4B).
 
 **2. Frozen 3D encoder + text embedding (`radar_ft`).** These are external assets, not
 bundled in the model repos and not auto-downloaded. Place them under `RADAR_CKPT_ROOT`
