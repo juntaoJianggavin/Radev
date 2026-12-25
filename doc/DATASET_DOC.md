@@ -165,7 +165,8 @@ OOD（the external OOD cohort，613 条审计）：
 | 题量 | 280,111 | 2,055（冻结 test） |
 | 答案类型 | noul 187,189 / choice 79,711 / score 13,211 | noul 1,195 / choice 801 / score 59 |
 | finding 病种 | 30 | 24 |
-| organ | 8 | 8 组（含合并组 lymph_spleen_prostate_pancreas、peritoneal；另 adrenal 1 条） |
+| 题族 | finding 174,093 / organ 60,014 / newq 26,553 / score 13,211 / triage 4,997 / side 1,243 | finding 1,194 / organ 769 / newq 33 / score 59 |
+| organ | 8 个器官（60,014 条） | 8 个选项组（769 条；合并组 lymph_spleen_prostate_pancreas 305、peritoneal 197） |
 | 年龄/性别 | 有 | 常「age not available」 |
 
 **关键差异**：
@@ -173,5 +174,8 @@ OOD（the external OOD cohort，613 条审计）：
   aortic_valve_calcification / cardiomegaly（5 个胸腔下部）+ anasarca —— the external OOD cohort 偏腹部。
 - **患病率排序不同**：IID 以常见/incidental 为主（gallstones、atelectasis、renal_hypodensities 居前）；
   OOD 富集病理（lymphadenopathy 151 / renal_cyst 123 / renal_hypodensities 109 / ascites 98 / splenomegaly 92）。
-- OOD 用合并器官组 + 整图回退（lymph/peritoneal/prostate 无类目→整图）；IID 逐器官绑定。
+- **器官绑定**：IID 逐器官绑定；OOD 题名带 `ood_` 前缀，不在 `organ_map.tsv`（241 行全是 IID 题名）里
+  ⇒ 读侧记 no_row，**全部 2,055 条 OOD 题走整图**，既无器官绑定也无器官证据。
+  合并组名（lymph_spleen_prostate_pancreas / peritoneal）只是 OOD 题面的选项分组，不是器官绑定；
+  adrenal 在 OOD 只以 newq 出现（`ood_newq_extent_adrenal` 1 条），不是 organ 组。
 - **泄漏约束**：OOD gold 不进拟合、OOD 读出不驱动选模，仅预测。
