@@ -1,14 +1,14 @@
 """IID release integrity + distribution stats (read-only).
 
 Sources: question_keep.tsv / newq_keep.tsv (release keep lists) and
-data/iid/{train_val,test}.json (released files). Writes doc/iid_stats.json.
+data/iid/{train,test}.jsonl.gz (released files). Writes doc/iid_stats.json.
 
 A = keep-list composition, B = released-file distributions,
 C = keep-list vs released-file reconciliation, D = split leakage checks.
 The upstream label-verification gate (factory totals, drop reasons, reader votes)
 is documented in doc/DATASET_DOC.md; its inputs are not part of the release.
 """
-import csv, json, os, collections
+import csv, gzip, json, os, collections
 
 ROOT = os.environ.get('RADEV_RELEASE_ROOT', '.')
 OUT = os.path.join(ROOT, 'doc')
@@ -75,13 +75,13 @@ study2split = {s: next(iter(v)) for s, v in st_split.items()}
 
 
 def load_final(fn):
-    with open(os.path.join(ROOT, 'data/iid', fn), encoding='utf-8') as f:
-        return json.load(f)
+    with gzip.open(os.path.join(ROOT, 'data/iid', fn), 'rt', encoding='utf-8') as f:
+        return [json.loads(l) for l in f if l.strip()]
 
 
-final = {'test': load_final('test.json'), 'train_val': load_final('train_val.json')}
+final = {'test': load_final('test.jsonl.gz'), 'train_val': load_final('train.jsonl.gz')}
 B = {'type_mismatch': [it['id'] for it in final['test']
-                       if infer_type(it['question'], it['answer']) != it['type']]}
+                       if infer_type(it['prompt'], it['answer']) != it['qtype']]}
 split_type = collections.defaultdict(collections.Counter)
 split_fam = collections.defaultdict(collections.Counter)
 split_org = collections.defaultdict(collections.Counter)
@@ -94,11 +94,9 @@ for fname, items in final.items():
         sp = 'test' if fname == 'test' else study2split[sid]
         final_ids.add(it['id'])
         if fname == 'test':
-            ty = it['type']
+            ty = it['qtype']
         else:
-            u = [m['content'] for m in it['messages'] if m['role'] == 'user'][0]
-            a = [m['content'] for m in it['messages'] if m['role'] == 'assistant'][0]
-            ty = infer_type(u, a)
+            ty = infer_type(it['prompt'], it['answer'])
         split_type[sp][ty] += 1
         f, key = fam_of(qid)
         split_fam[sp][f] += 1

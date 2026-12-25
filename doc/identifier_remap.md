@@ -32,7 +32,7 @@ and absolute source path to its release form.
 - `question_keep.tsv` / `newq_keep.tsv` — per-question `split` and `rule_class` (factory)
   / `family` (extended) lists, covering all 280,111 IID items. Training reads these to
   assign each row's split and to filter `finding_*` rows by `--rules`; they are required
-  for `train_val.json` (loaded as `train+val`).
+  for `train.jsonl.gz` (loaded as `train+val`).
 - `geometry_scan.json` — per-study organ geometry consumed by the feature-cache planner
   (`build_features.sh`); keyed by IID study id (unchanged).
 - `organ_map.tsv` — question -> organ binding (text-only taxonomy).

@@ -62,8 +62,8 @@ TINY="${TINY:-0}"
 
 log() { echo "[b] $*"; }
 
-TRAIN_JSON="${TRAIN_JSON:-$REPO/data/iid/train_val.json}"
-EVAL_JSON="${EVAL_JSON:-$REPO/data/iid/test.json}"
+TRAIN_JSON="${TRAIN_JSON:-$REPO/data/iid/train.jsonl.gz}"
+EVAL_JSON="${EVAL_JSON:-$REPO/data/iid/test.jsonl.gz}"
 ORGAN_MAP="${ORGAN_MAP:-$REPO/organ_map.tsv}"
 DATA_TAG="${DATA_TAG:-}"
 if [ "$TRAIN_JSON" = "internal" ] || [ "$EVAL_JSON" = "internal" ] \

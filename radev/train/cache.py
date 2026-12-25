@@ -2,7 +2,7 @@
 """stage 1 缓存：RADAR 冻结编码器的逐 study 产物。
 
     plan（CPU，秒级）                                      run（GPU，逐片 worker）
-      data/iid/{train_val,test}.json ───────────────┐       shards/part_<k>.txt
+      data/iid/{train,test}.jsonl.gz ───────────────┐       shards/part_<k>.txt
       keep TSV（split 列）+ geometry_scan.json ─────┼─> shards/ └─> <sha12>/<split>/<sid>.npz
                                                      │   part_<k>.txt
                                                      └   plan.json / .ngpu
@@ -46,6 +46,7 @@ npz 键（列的定序语义靠 meta.json 的 organs / prob_items，不靠任何
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import os
 import re
@@ -61,8 +62,8 @@ from radev.train import radar_encoder as RE
 from radev.train import visual_frontend as VF
 
 DEFAULT_OUT = os.path.join(_REPO, 'feature_cache')
-DEFAULT_TRAIN_JSON = os.path.join(_REPO, 'data', 'iid', 'train_val.json')
-DEFAULT_EVAL_JSON = os.path.join(_REPO, 'data', 'iid', 'test.json')
+DEFAULT_TRAIN_JSON = os.path.join(_REPO, 'data', 'iid', 'train.jsonl.gz')
+DEFAULT_EVAL_JSON = os.path.join(_REPO, 'data', 'iid', 'test.jsonl.gz')
 KEEP_TSVS = (
     os.path.join(_REPO, 'question_keep.tsv'),
     os.path.join(_REPO, 'newq_keep.tsv'),
@@ -89,10 +90,13 @@ def _sha256(path: str) -> str:
 
 
 def _iter_json_rows(path: str) -> list[dict]:
-    with open(path, encoding='utf-8') as f:
-        raw = json.load(f)
+    opener = gzip.open if path.endswith('.gz') else open
+    with opener(path, 'rt', encoding='utf-8') as f:
+        head = f.read(1)
+        f.seek(0)
+        raw = json.load(f) if head == '[' else [json.loads(l) for l in f if l.strip()]
     if not isinstance(raw, list):
-        raise SystemExit(f'{path} 不是 JSON 数组（终版导出链的产物是数组）')
+        raise SystemExit(f'{path} 不是 JSON 数组或 JSONL')
     return raw
 
 
@@ -114,7 +118,7 @@ def _final_study_split(train_json: str, eval_json: str) -> tuple[dict[str, str],
 
     train_rows = _iter_json_rows(train_json)
     if not train_rows:
-        raise SystemExit(f'{train_json} 是空数组')
+        raise SystemExit(f'{train_json} 是空的')
     keys: list[tuple[str, str]] = []
     seen_keys: set[tuple[str, str]] = set()
     for i, rec in enumerate(train_rows):
@@ -619,9 +623,9 @@ def main(argv=None) -> int:
     pp.add_argument('--scan', default=DEFAULT_SCAN,
                     help='geometry_scan.json（与编码器无关，两支共用）')
     pp.add_argument('--train-json', default=DEFAULT_TRAIN_JSON, dest='train_json',
-                    help='终版训练集（默认 data/iid/train_val.json）')
+                    help='终版训练集（默认 data/iid/train.jsonl.gz）')
     pp.add_argument('--eval-json', default=DEFAULT_EVAL_JSON, dest='eval_json',
-                    help='终版测试集（默认 data/iid/test.json）')
+                    help='终版测试集（默认 data/iid/test.jsonl.gz）')
     pp.add_argument('--encoder', default=DEFAULT_ENCODER, choices=sorted(RE.ENCODER_IDENTITIES),
                     dest='encoder', help=f'声明用哪一支编码器；默认 {DEFAULT_ENCODER}')
     pp.add_argument('--ngpu', type=int, default=8, help='片数；一个 worker 一片')

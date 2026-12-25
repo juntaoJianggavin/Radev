@@ -5,9 +5,9 @@
 `doc/iid_stats.py` → `iid_stats.json`（发布名单组成、名单↔文件对账、划分泄漏检查）。
 第 4–7 节描述上游标注核验与清洗流程，其输入（出厂题库、读者投票、抽检记录）不随发布分发。
 
-**训练集 = HF `hf/iid/train.jsonl.gz`（train+val，223,286）；
-测试集 = HF `hf/iid/test.jsonl.gz`（56,825）。合计 280,111。**
-（答案为符号版 a/b/1–5；OOD 见 `hf/ood/test.jsonl.gz`，2,055。）
+**训练集 = HF `data/iid/train.jsonl.gz`（train+val，223,286）；
+测试集 = HF `data/iid/test.jsonl.gz`（56,825）。合计 280,111。**
+（答案为符号版 a/b/1–5；OOD 见 `data/ood/test.jsonl.gz`，2,055。）
 
 ---
 
@@ -37,7 +37,7 @@
 
 ## 2. Question type 分布
 
-**按答案类型（实际文件，test 自带 type，train_val 按题面推断并在 test 上 0 误差验证）：**
+**按答案类型（实际文件，test 自带 qtype，train_val 按题面推断并在 test 上 0 误差验证）：**
 
 | split | noul(Yes/No) | choice(MC) | score(L0–L4) | 合计 |
 |---|---|---|---|---|

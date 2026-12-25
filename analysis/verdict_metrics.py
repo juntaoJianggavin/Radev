@@ -99,6 +99,7 @@
         拼接线用：noul 行取 --noul-dir（新 prompt 重跑），choice/score 取主目录。
 """
 import glob
+import gzip
 import json
 import sys
 from collections import defaultdict
@@ -298,13 +299,19 @@ def qwk(pred, gold, k):
     return 1.0 - obs / exp if exp else None
 
 
+def _open_input(path):
+    if str(path).endswith(".gz"):
+        return gzip.open(path, "rt", encoding="utf-8")
+    return open(path, encoding="utf-8")
+
+
 def load_input(input_path):
     """input jsonl → choice qid 的选项表 / score 档位表 / 30 病与 26 病名单。"""
     cached = _INPUT_CACHE.get(str(input_path))
     if cached is not None:
         return cached
     choice_crit, score_levels = {}, {}
-    for line in open(input_path, encoding="utf-8"):
+    for line in _open_input(input_path):
         e = json.loads(line)
         qid = e["question_id"]
         if "question" in e:
@@ -321,7 +328,7 @@ def load_input(input_path):
             score_levels[qid] = [norm(v) for v in vals]
     noul_dis = set()
     choice_dis = set()
-    for line in open(input_path, encoding="utf-8"):
+    for line in _open_input(input_path):
         qid = json.loads(line)["question_id"]
         if qid.startswith("finding_"):
             noul_dis.add(qid[len("finding_"):])
@@ -709,7 +716,7 @@ def main():
         noul_dir = argv[i + 1]
         del argv[i:i + 2]
     inp = argv[1] if len(argv) > 1 else str(
-        Path(__file__).resolve().parent.parent / "data/iid/test.jsonl")
+        Path(__file__).resolve().parent.parent / "data/iid/test.jsonl.gz")
     print(json.dumps(compute(argv[0], inp, noul_dir), ensure_ascii=False, indent=1))
     return 0
 
@@ -731,7 +738,7 @@ def cmp_main(argv):
     """
     i = argv.index("--cmp")
     toks = argv[i + 1:]
-    inp = str(Path(__file__).resolve().parent.parent / "data/iid/test.jsonl")
+    inp = str(Path(__file__).resolve().parent.parent / "data/iid/test.jsonl.gz")
     if "--input" in toks:
         j = toks.index("--input")
         inp = toks[j + 1]

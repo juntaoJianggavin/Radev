@@ -1,9 +1,9 @@
 """Per-split documentation stats for the released IID files (read-only).
 
-Sources: data/iid/train_val.json + data/iid/test.json; study->split comes from the
+Sources: data/iid/train.jsonl.gz + data/iid/test.jsonl.gz; study->split comes from the
 release keep lists (question_keep.tsv / newq_keep.tsv). Writes doc/final_stats.json.
 """
-import csv, json, os, collections
+import csv, gzip, json, os, collections
 
 ROOT = os.environ.get('RADEV_RELEASE_ROOT', '.')
 OUT = os.path.join(ROOT, 'doc')
@@ -38,11 +38,17 @@ multi = {s: sorted(v) for s, v in st_split.items() if len(v) > 1}
 assert not multi, f'study appears in multiple splits: {sorted(multi)[:5]}'
 study2split = {s: next(iter(v)) for s, v in st_split.items()}
 
-te = json.load(open(os.path.join(ROOT, 'data/iid/test.json'), encoding='utf-8'))
-tv = json.load(open(os.path.join(ROOT, 'data/iid/train_val.json'), encoding='utf-8'))
 
-# train_val carries no 'type' field: infer it, and validate the inference on test
-mism = [it['id'] for it in te if infer_type(it['question'], it['answer']) != it['type']]
+def load_jsonl(fn):
+    with gzip.open(os.path.join(ROOT, 'data/iid', fn), 'rt', encoding='utf-8') as f:
+        return [json.loads(l) for l in f if l.strip()]
+
+
+te = load_jsonl('test.jsonl.gz')
+tv = load_jsonl('train.jsonl.gz')
+
+# infer_type is validated against the released qtype column on test
+mism = [it['id'] for it in te if infer_type(it['prompt'], it['answer']) != it['qtype']]
 print('type-inference mismatches on test:', len(mism), '/', len(te))
 assert not mism, mism[:5]
 
@@ -67,12 +73,10 @@ def add(sid, qid, ty, sp, ans):
 
 for it in te:
     sid, qid = it['id'].split('::', 1)
-    add(sid, qid, it['type'], 'test', it['answer'])
+    add(sid, qid, it['qtype'], 'test', it['answer'])
 for it in tv:
     sid, qid = it['id'].split('::', 1)
-    u = [m['content'] for m in it['messages'] if m['role'] == 'user'][0]
-    a = [m['content'] for m in it['messages'] if m['role'] == 'assistant'][0]
-    add(sid, qid, infer_type(u, a), study2split[sid], a)
+    add(sid, qid, infer_type(it['prompt'], it['answer']), study2split[sid], it['answer'])
 
 res = {}
 for sp, a in agg.items():

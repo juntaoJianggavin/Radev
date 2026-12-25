@@ -25,6 +25,7 @@
 from __future__ import annotations
 
 import collections
+import gzip
 import hashlib
 import itertools
 import json
@@ -48,8 +49,8 @@ DEFAULT_NEWQ_KEEP = os.path.join(REPO, 'newq_keep.tsv')
 DEFAULT_NEWQ_DIR = os.path.join(config.OUT, 'newq', 'questions')
 DEFAULT_CACHE = os.path.join(REPO, 'feature_cache')
 
-DEFAULT_TRAIN_JSON = os.path.join(REPO, 'data', 'iid', 'train_val.json')
-DEFAULT_EVAL_JSON = os.path.join(REPO, 'data', 'iid', 'test.json')
+DEFAULT_TRAIN_JSON = os.path.join(REPO, 'data', 'iid', 'train.jsonl.gz')
+DEFAULT_EVAL_JSON = os.path.join(REPO, 'data', 'iid', 'test.jsonl.gz')
 
 _ANSWER_RE = re.compile(r'^Answer:\s*(.+?)\s*$')
 
@@ -240,7 +241,7 @@ def apply_option_permutation(rec, seed):
 
 
 def parse_export_record(rec, slices=None, no_count=False):
-    """`train_val.json`（messages）或 `test.json`（question/answer）一条 -> 统一行。
+    """发布导出（`prompt`/`answer`，或旧式 `messages`/`question`）一条 -> 统一行。
 
     `answer_format == 'symbol'` 时答案段是裸符号（choice 小写字母 / score 1–5 /
     noul a/b），题面是 `a: <text>` 的单 token 形式；老导出没有这个字段，仍按
@@ -819,9 +820,9 @@ class RadevDataset(Dataset):
     def _resolve_json_split(self, key, ann):
         """(study, question) -> 它自己的真实 split。
 
-        `train+val.json` 不带 split 列，split 由 keep 名单的 `split` 列定（导出就是从
-        那份名单切的）。名单只覆盖 keep=1 的行；导出集里出现名单外的 key 说明两份产物
-        不同源。只有单 split 文件（test.json）允许按本次 `split` 兜底。
+        训练面把 train/val 合在一个文件里，split 由 keep 名单的 `split` 列定（导出就是
+        从那份名单切的）。名单只覆盖 keep=1 的行；导出集里出现名单外的 key 说明两份
+        产物不同源。只有单 split 文件（test.jsonl.gz）允许按本次 `split` 兜底。
         """
         if ann and ann[2] in config.SPLITS:
             return ann[2]
@@ -833,7 +834,7 @@ class RadevDataset(Dataset):
             '检查导出链与仓库根 question_keep.tsv 是否同源。')
 
     def _init_json(self, only_prefixes):
-        """导出 `train_val.json` / `test.json` -> 与 test 逐字同源的训练序列。
+        """导出 `train.jsonl.gz` / `test.jsonl.gz` -> 与 test 逐字同源的训练序列。
 
         题面直接取导出文件的 user 内容（Vision-Jev 形式），不再用
         `state + instructions + answer_hint` 另拼一份 —— 训练序列与 `score_exact()`
@@ -847,7 +848,8 @@ class RadevDataset(Dataset):
             raise SystemExit(f'--rules 里有未知规则 {bad}；取值域 ' + '/'.join(FINDING_RULES))
         if not os.path.isfile(self.json_path):
             raise SystemExit(f'缺导出数据 {self.json_path} —— 见 README「Data preparation」（HF 下载）')
-        with open(self.json_path, encoding='utf-8') as f:
+        opener = gzip.open if self.json_path.endswith('.gz') else open
+        with opener(self.json_path, 'rt', encoding='utf-8') as f:
             head = f.read(1)
             f.seek(0)
             raw = json.load(f) if head == '[' else [json.loads(l) for l in f if l.strip()]

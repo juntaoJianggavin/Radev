@@ -1263,13 +1263,13 @@ def _init_distributed():
 def _load_pi_table(path, who):
     """`prefix → π_q`（该题在 train+val 里众数标签的占比）。**只由训练标签算**。
 
-    这张表由 `data/iid/train_val.json` 的逐题众数标签统计生成，全程不读 test 标签
+    这张表由 `data/iid/train.jsonl.gz` 的逐题众数标签统计生成，全程不读 test 标签
     ⇒ 拿它当校准目标不构成 oracle-on-test（与「在 test 上拟合 TS」那件事是两回事）。
     """
     import csv
     if not os.path.isfile(path):
         raise SystemExit(f'{who}: π_q 表不存在 —— {path}\n'
-                         '    生成：只读 data/iid/train_val.json 统计逐题众数标签占比')
+                         '    生成：只读 data/iid/train.jsonl.gz 统计逐题众数标签占比')
     out = {}
     with open(path) as f:
         for r in csv.DictReader(f, delimiter='\t'):
@@ -1304,7 +1304,7 @@ def _racd_prior_check(pi, ds, mode, lam, lo=0.55, hi=0.85):
         raise SystemExit(
             f'--racd-prior-table 覆盖不全：训练集 {len(qs)} 题里有 {len(miss)} 题查不到 π_q，'
             f'例如 {miss[:5]}。\n'
-            '    重建：只读 data/iid/train_val.json 重新统计（不碰 test）。\n'
+            '    重建：只读 data/iid/train.jsonl.gz 重新统计（不碰 test）。\n'
             '    不许静默补 0：π=0 会被带判据当成「低先验题」，权重方向整个反掉。')
     if mode == 'pi':
         v = [pi[q] for q in qs]
@@ -2911,11 +2911,11 @@ def _add_common(p, *, rules_required=True):
                         'off 必须配 --fuse（3D 的唯一入口）与 --slices>0；'
                         '两版对照 = 同参数 on vs off（融合都开着，只看槽的有无）')
     p.add_argument('--train-json', default=None,
-                   help='训练数据面：导出 train_val.json（user 题面逐字取自文件，'
+                   help='训练数据面：导出 train.jsonl.gz（user 题面逐字取自文件，'
                         'assistant 应答段算 answer-only CE）。与 --eval-json 成对给；'
                         '`internal`/`off` = 退回内部题面（keep TSV + 源记录）')
     p.add_argument('--eval-json', default=None,
-                   help='评估数据面：导出 test.json（question/answer/type）。'
+                   help='评估数据面：导出 test.jsonl.gz（prompt/answer/qtype）。'
                         '`internal`/`off` = 退回内部题面。eval 子命令以 run_info 为准')
     p.add_argument('--loss', default='combined',
                    choices=['ce', 'combined', 'racd', 'grpo', 'dpo', 'evgrpo'],
@@ -3104,7 +3104,7 @@ def main(rest):
                         '分带加权与等权基线就不止差一项了。校验在 _check_racd')
     pt.add_argument('--racd-prior-table', default=None, metavar='TSV',
                    help='逐题训练侧先验 π_q 表（qid<TAB>pi_mode，只由 train+val 标签生成 ⇒ '
-                        '不是 oracle-on-test）。由 data/iid/train_val.json 统计生成。'
+                        '不是 oracle-on-test）。由 data/iid/train.jsonl.gz 统计生成。'
                         'cal_mode=pi 时必给，'
                         '且必须覆盖训练集全部题 —— 缺题当场停，不静默补 0')
     from .losses import (GRPO_ALPHA, GRPO_BETA, GRPO_CORR, GRPO_LAM_TASK, GRPO_M_CORR,

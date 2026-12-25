@@ -228,7 +228,7 @@ finding diseases; Score MAE/KRPS/QWK are over levels 0–4. **Bold** = best in c
 
 | Asset | Location |
 |---|---|
-| Benchmark JSON (IID train/test, OOD test) | HF dataset [`Gavinnnnnnnn/CT-Verdict`](https://huggingface.co/datasets/Gavinnnnnnnn/CT-Verdict) |
+| Benchmark splits (IID train/test, OOD test) | HF dataset [`Gavinnnnnnnn/CT-Verdict`](https://huggingface.co/datasets/Gavinnnnnnnn/CT-Verdict) |
 | Published checkpoints (0.8B / 2B / 4B) | HF models [`Radev-0.8B`](https://huggingface.co/Gavinnnnnnnn/Radev-0.8B), [`Radev-2B`](https://huggingface.co/Gavinnnnnnnn/Radev-2B), [`Radev-4B`](https://huggingface.co/Gavinnnnnnnn/Radev-4B) |
 | Benchmark documentation & statistics | [`doc/`](doc/) |
 | Question -> organ binding | [`organ_map.tsv`](organ_map.tsv) |
@@ -245,13 +245,17 @@ in-place (`python -m radev ...`); no build step.
 
 ## Data preparation
 
-1. Download the benchmark JSON from HF into `data/iid/{train_val,test}.json` and
-   `data/ood/test.json` (not stored in git due to size). The engine reads these code-shaped
-   exports and forces the paths from the checkpoint's `run_info.json`; `--prompt-no-count`
-   strips the slice count from each prompt. For the calibration metrics, also materialize
-   the flat JSONL view: `gunzip -c hf/iid/test.jsonl.gz > data/iid/test.jsonl`
-   (`hf/*.jsonl.gz` are the `load_dataset` splits; `verdict_metrics.py` reads their flat
-   `question_id/qtype` schema).
+1. Download the benchmark splits from HF into `data/iid/{train,test}.jsonl.gz` and
+   `data/ood/test.jsonl.gz` (not stored in git due to size):
+
+   ```bash
+   huggingface-cli download Gavinnnnnnnn/CT-Verdict --repo-type dataset --include "data/*" --local-dir .
+   ```
+
+   The engine reads these exports directly (gzip JSONL) and forces the paths from the
+   checkpoint's `run_info.json`; `--prompt-no-count` strips the slice count from each
+   prompt. `verdict_metrics.py` reads the same files (`question_id/qtype` schema), so no
+   separate materialization step is needed.
 2. Place CT volumes where the relative `image` paths resolve, under `RADEV_IMAGE_ROOT`
    (default: repository root): `<root>/iid/<sid>.nii.gz` and `<root>/ood/ood_<n>.nii.gz`.
    Source cohorts and the identifier/image remap are documented in
@@ -263,9 +267,9 @@ in-place (`python -m radev ...`); no build step.
 
 ```bash
 RUN=<ckpt_dir> bash evaluate.sh                                    # IID test
-# OOD: set run_info.json "eval_json" to data/ood/test.json in <ckpt_dir> (the engine forces
+# OOD: set run_info.json "eval_json" to data/ood/test.jsonl.gz in <ckpt_dir> (the engine forces
 # eval_json from run_info; the EVAL_JSON env is ignored), then run the same command.
-python analysis/verdict_metrics.py <ckpt_dir> data/iid/test.jsonl  # ECE / Brier / KRPS
+python analysis/verdict_metrics.py <ckpt_dir> data/iid/test.jsonl.gz  # ECE / Brier / KRPS
 ```
 
 `evaluate.sh` writes per-question verdicts (`verdicts_*.jsonl`) and `report_test.md`

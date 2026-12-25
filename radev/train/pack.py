@@ -308,7 +308,7 @@ def _norm_ev(ev_organs, ev_ph_id, n_vis, ph_id, img_ids):
 def build_export_example(tok, prompt_text, cand_ids, answer_index, n_vis, ph_id,
                          *, img_counts=None, img_ids=None, n_summary=None,
                          ev_organs=None, ev_ph_id=None):
-    """导出的 train_val.json / test.json 一条记录 -> 训练序列（Vision-Jev 那条形式）。
+    """导出的 train.jsonl.gz / test.jsonl.gz 一条记录 -> 训练序列（Vision-Jev 那条形式）。
 
     与 `build_example` 的差别只有题面来源：user 内容逐字取自导出文件
     （`<image>\\n` 之后的整段），不再用 `state + instructions + answer_hint` 另拼一份。

@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # Inference / evaluation: decision-native candidate scoring (single forward, no decoding).
 #   RUN=<ckpt_dir> bash evaluate.sh                       # IID test
-#   OOD: set run_info.json "eval_json" to data/ood/test.json in <ckpt_dir>, then evaluate.sh
+#   OOD: set run_info.json "eval_json" to data/ood/test.jsonl.gz in <ckpt_dir>, then evaluate.sh
 # Architecture AND the data/cache/organ-map paths + organ/evidence flags are forced from the
 # checkpoint's run_info.json (command-line overrides for these are ignored). Run from the
-# release root with data/iid/*.json, feature_cache, slice_cache, organ_map.tsv in place.
+# release root with data/iid/*.jsonl.gz, feature_cache, slice_cache, organ_map.tsv in place.
 set -euo pipefail
 REPO="${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 PY="${PY:-python3}"
 RUN="${RUN:?usage: RUN=<ckpt_dir> [SPLIT=test] [EVAL_JSON=...] bash evaluate.sh}"
 SPLIT="${SPLIT:-test}"
-EVAL_JSON="${EVAL_JSON:-$REPO/data/iid/test.json}"
+EVAL_JSON="${EVAL_JSON:-$REPO/data/iid/test.jsonl.gz}"
 ORGAN_MAP="${ORGAN_MAP:-$REPO/organ_map.tsv}"
 VISUAL_ROOT="${VISUAL_ROOT:-$REPO/feature_cache}"
 SLICE_ROOT="${SLICE_ROOT:-$REPO/slice_cache}"
