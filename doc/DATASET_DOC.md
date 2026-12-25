@@ -172,7 +172,7 @@ OOD（the external OOD cohort，613 条审计；源 `out_ood_v3_audit/merged.jso
 - OOD **缺 6 个 IID 病种**：atelectasis / pleural_effusion / coronary_calcification /
   aortic_valve_calcification / cardiomegaly（5 个胸腔下部）+ anasarca —— the external OOD cohort 偏腹部。
 - **患病率排序不同**：IID 以常见/incidental 为主（gallstones、atelectasis、renal_hypodensities 居前）；
-  OOD 富集病理（lymphadenopathy 300 / ascites 179 / splenomegaly 148 / renal_cyst 146 / biliary_ductal_dilation 131）。
+  OOD 富集病理（lymphadenopathy 151 / renal_cyst 123 / renal_hypodensities 109 / ascites 98 / splenomegaly 92）。
 - OOD 用合并器官组 + 整图回退（lymph/peritoneal/prostate 无类目→整图）；IID 逐器官绑定。
 - **泄漏约束**：OOD gold 不进拟合、OOD 读出不驱动选模，仅预测。
 

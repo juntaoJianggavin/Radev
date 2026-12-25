@@ -191,9 +191,9 @@ borderline reader disagreement. For the out-of-distribution set we audit
 The OOD benchmark is the the external OOD cohort abdominal CT cohort, held out entirely from
 training and used for prediction only (no OOD label enters fitting and no OOD
 readout drives model selection). It comprises \textbf{421 studies and 2{,}055
-questions} (1{,}194 yes/no, 802 choice, 59 score) over 24 abnormalities.
+questions} (1{,}195 yes/no, 801 choice, 59 score) over 24 abnormalities.
 Table~\ref{tab:oodiid} summarizes the distribution shift relative to IID.
-% NOTE: OOD total pinned to 2{,}055 (1{,}194 binary / 802 choice / 59 ordinal),
+% NOTE: OOD total pinned to 2{,}055 (1{,}195 binary / 801 choice / 59 ordinal),
 % matching the paper (Sec. CT-Verdict Benchmark).
 
 \begin{table}[t]
@@ -210,7 +210,7 @@ Studies           & 25{,}270 & 421 \\
 Questions         & 280{,}111 & 2{,}055 \\
 Abnormalities     & 30 & 24 \\
 Organ systems     & 8 & 8 (incl.\ merged groups) \\
-Answer types      & 187{,}189 / 79{,}711 / 13{,}211 & 1{,}194 / 802 / 59 \\
+Answer types      & 187{,}189 / 79{,}711 / 13{,}211 & 1{,}195 / 801 / 59 \\
 \bottomrule
 \end{tabular}
 \end{table}
