@@ -294,11 +294,11 @@ class OrganRoutePerOrgan(nn.Module):
 
 
 class OrganAcquire(nn.Module):
-    """`--organ-acquire`（armEV）：每器官一个**证据获取策略**打分头（零初始化中性起点）。
+    """`--organ-acquire`：每器官一个**证据获取策略**打分头（零初始化中性起点）。
 
     与 `OrganRouteVisual` 同参数化（`bias[k] + proj[k]·v_k`），但语义相反：路由是**门控**
     （缩放器官槽的值，恒等起点），获取是**策略**（输出 Bernoulli logit，决定这个器官的
-    证据要不要取）。armEV 的 RL 动作 = 「取哪些器官的证据」：本头给出每个器官的获取
+    证据要不要取）。RL 动作 = 「取哪些器官的证据」：本头给出每个器官的获取
     logit，loop 侧 Bernoulli 采样子集 -> 确定性掩码 -> 答案前向 -> GRPO 回传本头。
 
         a[b,k]  = bias[k] + (proj[k]·v[b,k])/sqrt(D) + route_w·route_mask[b,k]  (k<n_organs)

@@ -866,7 +866,7 @@ def evgrpo_loss(acq_logits, subsets, present, scores, target, kinds, accept_mask
                 *, ref_scores=None, route_mask=None, n_samples=EV_SAMPLES,
                 lam_cost=EV_LAM_COST, beta_cal=EV_BETA_CAL, beta_kl=EV_BETA_KL,
                 lam_task=EV_LAM_TASK):
-    """armEV 证据获取 GRPO -> `(loss, diag)`。
+    """evgrpo 证据获取 GRPO -> `(loss, diag)`。
 
     与 `grpo_loss` 的范式差：动作不是答案候选而是**证据子集**。形状约定（行序 = 题主序，
     行 `b·G+g` = 题 b 的第 g 个子集）：

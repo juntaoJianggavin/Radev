@@ -374,7 +374,7 @@ class JevModel(nn.Module):
         self.load_state_dict(sd, strict=False)
 
     def acquire_scores(self, batch):
-        """armEV 获取策略打分：projector + `OrganAcquire`，**不过 LLM**。
+        """evgrpo 获取策略打分：projector + `OrganAcquire`，**不过 LLM**。
 
         返回 `[B, n_organs+1]` 获取 logit（前 n_organs 器官 + 末位整图）。loop 侧用它
         Bernoulli 采样子集 -> 确定性掩码 -> 答案前向。只读 feats/has_feat/route_mask，
@@ -446,7 +446,7 @@ class JevModel(nn.Module):
 
     def _shared_native_embeds(self, pixel_values, image_grid_thw, pix_rows, n_img,
                               tower_rows, G):
-        """armEV 视觉塔跨 G 份共享：每题只跑一次塔，特征按 G 重复展开到 B·G 行。
+        """evgrpo 视觉塔跨 G 份共享：每题只跑一次塔，特征按 G 重复展开到 B·G 行。
 
         题主序（行 `b·G+g` = 题 b 的第 g 个子集），G 份副本的 pixel_values/grid 逐位
         相同（`apply_acq_mask` 只改 has_feat/organ_box）；视觉塔 attention_dropout=0
@@ -491,7 +491,7 @@ class JevModel(nn.Module):
         无绑定器官的题回退整图全局槽（`k == n_organs`，第 37 槽）：query=整图嵌入、
         K/V=该样本全部切片 token（无 box），与器官区域证据共用同一个 OrganEvidence。
 
-        `has_feat`（armEV `--organ-acquire`）：获取掩码把未取槽的 has_feat 翻 False。
+        `has_feat`（evgrpo `--organ-acquire`）：获取掩码把未取槽的 has_feat 翻 False。
         整图槽没有 organ_box，has_feat 是它唯一的证据杠杆 —— 被屏的整图若仍走 cross-att
         会把全卷切片漏进来。仅 `self.acquire` 开着时启用这条回退；既有臂（acquire=None）
         逐位不变（它们的整图证据只在无绑定题上、且从不被 mask，见 views.plan_views）。
@@ -731,7 +731,7 @@ class JevModel(nn.Module):
         return scores, scores.argmax(dim=-1), cvalid.sum(dim=-1), dropped
 
     def _forward_evgrpo(self, batch, cfg):
-        """armEV：获取采样 + 确定性掩码 + 答案前向，收进**一次 DDP forward**。
+        """evgrpo：获取采样 + 确定性掩码 + 答案前向，收进**一次 DDP forward**。
 
         为什么 fused：获取头在答案前向**之前**打分（动作改的是输入）。若在 DDP.forward
         之外单独算 acq_logits，`find_unused_parameters=True` 的图遍历从 forward 输出出发
@@ -784,7 +784,7 @@ class JevModel(nn.Module):
         loss = 这些位置上的逐 token CE，不再从 teacher-forced 答案前缀里反读候选分数。
         评估仍然只走 `score_exact()`。
 
-        `evgrpo`（armEV，默认 None）：给了 cfg 就走获取 RL 的 fused 前向（见
+        `evgrpo`（默认 None）：给了 cfg 就走获取 RL 的 fused 前向（见
         `_forward_evgrpo`）；None 时下面这条既有路径逐位不变。
         """
         if evgrpo is not None:

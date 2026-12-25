@@ -75,10 +75,13 @@ def rewrite_prompt_slices(prompt, slices, no_count=False):
     if not no_count and (slices is None or int(slices) == EXPORT_PROMPT_SLICES):
         return prompt
     new, n = _SLICES_PHRASE_RE.subn('You are given axial CT slices', prompt, count=1)
-    if n != 1:
-        raise SystemExit(f'要去掉切片句里的数量，但切片句不在：{prompt[:120]!r}'
-                         f'（slices={slices} no_count={no_count}）')
-    return new
+    if n == 1:
+        return new
+    # 发布版物化题面已无切片数，幂等透传，避免二次删除报错
+    if 'You are given axial CT slices' in prompt:
+        return prompt
+    raise SystemExit(f'要去掉切片句里的数量，但切片句不在：{prompt[:120]!r}'
+                     f'（slices={slices} no_count={no_count}）')
 
 
 def _cut_at_instruction(block):
@@ -257,7 +260,7 @@ def parse_export_record(rec, slices=None, no_count=False):
             raise ValueError(f'{rec.get("id")}: messages 必须是 user/assistant 两回合')
         user, answer = msgs[0]['content'], msgs[1]['content']
     else:
-        user = '<image>\n' + rec['question']
+        user = '<image>\n' + rec['question'] if 'question' in rec else rec['prompt']
         answer = rec['answer']
     prompt = rewrite_prompt_slices(_strip_image_placeholder(user), slices,
                                    no_count=no_count)
@@ -599,8 +602,8 @@ class JevDataset(Dataset):
                 raise SystemExit('organ_crop != off 但没有切片前端 —— 裁剪臂要切片流'
                                  '（原生通道关掉时该旋钮无物可裁）')
             if not organ_map:
-                raise SystemExit('organ_crop != off 但 organ_map 空 —— 先跑 '
-                                 'analysis/organ_crop_map.py，把产出的表经 --organ-map 给进来')
+                raise SystemExit('organ_crop != off 但 organ_map 空 —— 发布版自带 '
+                                 'organ_map.tsv（仓库根），经 --organ-map 给进来')
         self.prompt_no_count = bool(prompt_no_count)
         self.option_perm = int(option_perm or 0)
         self.pad_id = tok.pad_token_id if tok.pad_token_id is not None else tok.eos_token_id
@@ -696,7 +699,7 @@ class JevDataset(Dataset):
                                  '证据 token 无槽可依')
             if not organ_map:
                 raise SystemExit('organ_evidence 需要 organ_map（题名 -> 器官名，'
-                                 'analysis/organ_crop_map.py）—— 先跑它再经 --organ-map 给进来')
+                                 '发布版自带 organ_map.tsv）—— 经 --organ-map 给进来')
             if self.ev_ph_id is None:
                 raise SystemExit('organ_evidence 需要第二个空闲占位 id（ev_ph_id）—— '
                                  '由 loop 从 model.radar_slot_id 后取相邻空闲位传入')
@@ -727,7 +730,7 @@ class JevDataset(Dataset):
                 raise SystemExit('--organ-route 配 n_vis=0：器官槽不在序列里，门控无槽可缩放')
             if not organ_map:
                 raise SystemExit('organ_route 需要 organ_map（题名 -> 器官名，'
-                                 'analysis/organ_crop_map.py）—— 先跑它再经 --organ-map 给进来')
+                                 '发布版自带 organ_map.tsv）—— 经 --organ-map 给进来')
         self.organ_acquire = bool(organ_acquire)
         if self.organ_acquire:
             if not self.organ_evidence:
@@ -872,11 +875,13 @@ class JevDataset(Dataset):
         if bad:
             raise SystemExit(f'--rules 里有未知规则 {bad}；取值域 ' + '/'.join(FINDING_RULES))
         if not os.path.isfile(self.json_path):
-            raise SystemExit(f'缺导出数据 {self.json_path} —— 先跑 run_prose_finalize.sh')
+            raise SystemExit(f'缺导出数据 {self.json_path} —— 见 README「Data preparation」（HF 下载）')
         with open(self.json_path, encoding='utf-8') as f:
-            raw = json.load(f)
+            head = f.read(1)
+            f.seek(0)
+            raw = json.load(f) if head == '[' else [json.loads(l) for l in f if l.strip()]
         if not isinstance(raw, list):
-            raise SystemExit(f'{self.json_path} 不是 JSON 数组（导出链的产物是 pretty-printed 数组）')
+            raise SystemExit(f'{self.json_path} 不是 JSON 数组或 JSONL')
         rows, seen = [], set()
         n_slices = getattr(self.sfrontend, 'n_slices', None)
         n_perm = 0

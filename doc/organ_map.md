@@ -1,6 +1,6 @@
-# organ_crop_map 覆盖报告
+# organ_map 覆盖报告
 
-生成：`analysis/organ_crop_map.py`（幂等，可重跑）。
+绑定表：仓库根 `organ_map.tsv`（question 模板 → 器官列表）。
 map.tsv：241 个题名（四族并集；acq_/prog_/triage_ 无绑定不收录 → 读侧 no_row）。
 分母：`question_keep.tsv` 全行 733,452；其中 keep=1 390,974。
 
@@ -55,7 +55,7 @@ map.tsv：241 个题名（四族并集；acq_/prog_/triage_ 无绑定不收录 �
 
 ## join 来源计数（audit 条目数）
 
-- out_v3 三卷：finding_/score_ 424,521、organ_ 228,537、side_ 1,202（题名去重后 241）
-- out_newq 两文件：newq_ 34,877
-- 重跑：`<jjt_mllm>/bin/python analysis/organ_crop_map.py`
+- 出厂三卷：finding_/score_ 424,521、organ_ 228,537、side_ 1,202（题名去重后 241）
+- 新题两文件：newq_ 34,877
+- 绑定表见仓库根 `organ_map.tsv`（question 模板 → 器官列表）。
 

@@ -14,7 +14,7 @@ mask 的注入点是 `projector.OrganProjector.forward` 的
 三种视图（`plan_views`）：
 
 * `full`：原样。**恒占槽 0** —— 比较项都以它为基准。
-* `target_mask`：把本题**绑定的全部器官**（`organ_crop_map.tsv` 的 organs 列 ∩ 本卷
+* `target_mask`：把本题**绑定的全部器官**（`organ_map.tsv` 的 organs 列 ∩ 本卷
   在场器官）一次全屏蔽。整组屏而不是逐个屏，是因为 score 题的证据常是多器官的
   （肝脂肪浸润要看肝**和**脾）：只屏一半，答案仍可导出，「置信度该下降」这条约束
   就成了错的。
@@ -53,7 +53,7 @@ NO_GROUP = '__unbound__'
 
 
 def load_organ_bindings(path):
-    """`organ_crop_map.tsv` -> ({题名: (组名, 绑定器官行号 tuple)}, sha256, 行数)。
+    """`organ_map.tsv` -> ({题名: (组名, 绑定器官行号 tuple)}, sha256, 行数)。
 
     与 `loop._load_organ_map` 读同一张表、同一套校验（表头 / 器官名 ∈ ORGANS / 题名
     不重复），多带一列 `group` —— 分层采样按组配额，路由/裁剪臂不需要组名所以那边没留。
@@ -62,13 +62,13 @@ def load_organ_bindings(path):
     """
     if not os.path.isfile(path):
         raise SystemExit(f'缺器官表 {path} —— RACD 的视图与分层采样都靠它；'
-                         '先生成：`analysis/organ_crop_map.py`')
+                         '发布版自带 organ_map.tsv（仓库根），经 --organ-map 指定')
     out = {}
     with open(path, encoding='utf-8') as f:
         head = f.readline().rstrip('\n').split('\t')
         if head[:3] != ['question', 'group', 'organs']:
             raise SystemExit(f'{path} 表头 {head[:3]} != [question, group, organs] —— '
-                             '不是 analysis/organ_crop_map.py 的产物？')
+                             '不是 organ_map.tsv 的格式？')
         for ln, line in enumerate(f, 2):
             d = line.rstrip('\n').split('\t')
             q, grp = d[0], d[1]
@@ -124,7 +124,7 @@ def plan_views(bound, present, n_views, rng, whole_row=None, blind=False):
       `whole_feat`，「盲」是假的 —— 那正是上面 `gate_frac` 0.043→0.019 那条泄漏通路。
       这条闸在 `MultiViewDataset.__init__` 里当场炸，不静默降级。
 
-    `bound` 为空（题名不在 organ_crop_map.tsv 里，如 triage_acuity）→ **三槽全 full**。
+    `bound` 为空（题名不在 organ_map.tsv 里，如 triage_acuity）→ **三槽全 full**。
     「干扰器官」是相对绑定集定义的，没有绑定集就没有干扰可言；而且那种题的证据本来就
     弥散（分诊紧急度看的是全图findings），随便屏一个器官是真会改后验的 —— 对它施加
     不变性约束是**错的**约束。它们只贡献 task 项，等于给非器官题留一条复现锚。
@@ -416,7 +416,7 @@ class KeepBoundDataset:
 
 
 def apply_acq_mask(batch, subsets, n_organs):
-    """armEV：把采到的获取子集**确定性**施加到 batch 的 has_feat/organ_box。
+    """evgrpo：把采到的获取子集**确定性**施加到 batch 的 has_feat/organ_box。
 
     `batch` 是 B·G 行（题主序，行 `b·G+g` = 题 b 的第 g 个子集，`AcquireDataset.collate`
     的约定）；`subsets [B,G,n_slots]` 0/1（n_slots=n_organs+1，末位整图）。对每行：
@@ -450,14 +450,14 @@ def apply_acq_mask(batch, subsets, n_organs):
 
 
 class AcquireDataset:
-    """armEV：把 base 的每个 index 展开成 G 个**相同**的全证据副本（题主序）。
+    """evgrpo：把 base 的每个 index 展开成 G 个**相同**的全证据副本（题主序）。
 
     与 `MultiViewDataset` 的分工：那边在 dataset 侧就造好 M 个**不同**的反事实视图；
     这里 G 个副本在 dataset 侧完全相同（都是 full 证据），获取掩码在 loop 侧 Bernoulli
     采样后由 `apply_acq_mask` 施加 —— 动作改的是输入，副本只是给 B·G 行前向占位。
     collate 摊平成 B·G 行，行 `b·G+g` = 题 b 的第 g 个子集（evgrpo_loss 按此 reshape）。
 
-    sampler 属性（group_of/study_of/kind_of）与 MultiViewDataset 同口径 —— armEV 复用
+    sampler 属性（group_of/study_of/kind_of）与 MultiViewDataset 同口径 —— evgrpo 复用
     `--grpo-balance group` 的 GroupStratifiedSampler，它要按 (组, study) 归堆。
     """
 

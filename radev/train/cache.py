@@ -402,7 +402,7 @@ def cmd_check(args) -> int:
                          f'{os.path.basename(CKPT_BY_IDENTITY[args.encoder])!r}')
     src = plan.get('sources')
     if not isinstance(src, dict) or not src or not all(os.path.isabs(p) for p in src):
-        raise SystemExit('plan.sources 不是终版数据口径（旧 out_v3 plan）—— 先 cache plan 重建')
+        raise SystemExit('plan.sources 不是终版数据口径 —— 先 cache plan 重建')
 
     for p, sha in sorted(src.items()):
         if not os.path.isfile(p):

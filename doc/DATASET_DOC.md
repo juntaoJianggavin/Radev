@@ -1,12 +1,12 @@
 # Radev 数据集文档（以实际 train / test 文件为准）
 
 生成：2026-11-15。数字均由脚本从原始产物直接统计：
-`out_dataset_doc/final_stats.py` → `final_stats.json`（实际 train/test），
-`iid_stats.py` → `iid_stats.json`（清洗闸），审计见 `out_iid_audit400/`。
+`doc/final_stats.py` → `final_stats.json`（实际 train/test），
+`doc/iid_stats.py` → `iid_stats.json`（清洗闸）。
 
-**训练集 = `out_dataset_final_sym/train_val.json`（train+val，223,286）；
-测试集 = `out_dataset_final_sym/test.json`（56,825）。合计 280,111。**
-（`out_dataset_final/` 为同内容文本答案版，`_sym` 为符号答案 a/b/1–5 版。）
+**训练集 = HF `hf/iid/train.jsonl.gz`（train+val，223,286）；
+测试集 = HF `hf/iid/test.jsonl.gz`（56,825）。合计 280,111。**
+（答案为符号版 a/b/1–5；OOD 见 `hf/ood/test.jsonl.gz`，2,055。）
 
 ---
 
@@ -117,7 +117,7 @@ IID（全族，读者核验阶段；源 `out_review/third_reader_results.md`、`
   - finding 单族：分歧 1,854 条 → 留 1,564 / 弃 290。
   - organ 单族：分歧 13,082 条 → 留 2,941（items 3,029）/ 弃其余。
 
-OOD（the external OOD cohort，613 条审计；源 `out_ood_v3_audit/merged.jsonl`）：
+OOD（the external OOD cohort，613 条审计）：
 - 两读者都认规则 **567=92.5%**；都反对 26=4.2%；分歧 **19=3.1%**；读者间一致 96.7%。
 - 第三读者对 19 分歧：**留 9 / 弃 10**。
 

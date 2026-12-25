@@ -79,7 +79,8 @@ the target organ breaks the verdict.*
 ## Results
 
 Paper Tables 1–2. Acc is per-question exact-match accuracy; mBAcc/mAUC are macro means over
-finding diseases; Score MAE/KRPS/QWK are over levels 0–4. **Bold** = best in column.
+finding diseases; Score MAE/KRPS/QWK are over levels 0–4. **Bold** = best in column,
+<u>underline</u> = runner-up.
 
 ### CT-Verdict-IID: binary findings (Noul)
 
@@ -247,7 +248,12 @@ in-place (`python -m radev ...`); no build step.
 ## Data preparation
 
 1. Download the benchmark JSON from HF into `data/iid/{train_val,test}.json` and
-   `data/ood/test.json` (not stored in git due to size).
+   `data/ood/test.json` (not stored in git due to size). The engine reads these code-shaped
+   exports and forces the paths from the checkpoint's `run_info.json`; `--prompt-no-count`
+   strips the slice count from each prompt. For the calibration metrics, also materialize
+   the flat JSONL view: `gunzip -c hf/iid/test.jsonl.gz > data/iid/test.jsonl`
+   (`hf/*.jsonl.gz` are the `load_dataset` splits; `verdict_metrics.py` reads their flat
+   `question_id/qtype` schema).
 2. Place CT volumes where the relative `image` paths resolve, under `RADEV_IMAGE_ROOT`
    (default: repository root): `<root>/iid/<sid>.nii.gz` and `<root>/ood/ood_<n>.nii.gz`.
    Source cohorts and the identifier/image remap are documented in
@@ -259,8 +265,9 @@ in-place (`python -m radev ...`); no build step.
 
 ```bash
 RUN=<ckpt_dir> bash evaluate.sh                                    # IID test
-RUN=<ckpt_dir> EVAL_JSON=$PWD/data/ood/test.json bash evaluate.sh  # OOD test
-python analysis/verdict_metrics.py --run <ckpt_dir>                # ECE / Brier / KRPS
+# OOD: set run_info.json "eval_json" to data/ood/test.json in <ckpt_dir> (the engine forces
+# eval_json from run_info; the EVAL_JSON env is ignored), then run the same command.
+python analysis/verdict_metrics.py <ckpt_dir> data/iid/test.jsonl  # ECE / Brier / KRPS
 ```
 
 `evaluate.sh` writes per-question verdicts (`verdicts_*.jsonl`) and `report_test.md`
@@ -352,7 +359,7 @@ After the weights are in place, build the organ-feature cache with `GO=1 bash bu
 ```
 radev/                  model, training loop, losses, evaluation engine
 analysis/               verdict_metrics.py (ECE / Brier / KRPS)
-data/                   benchmark JSON (from HF; git-ignored)
+data/                   benchmark JSON + flat JSONL (from HF; git-ignored)
 doc/                    dataset documentation, statistics, remap tables
 assets/                 figures
 run_*.sh, evaluate.sh   stage launchers and inference

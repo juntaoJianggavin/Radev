@@ -308,15 +308,19 @@ def load_input(input_path):
     choice_crit, score_levels = {}, {}
     for line in open(input_path, encoding="utf-8"):
         e = json.loads(line)
-        q = e["question"]
         qid = e["question_id"]
-        if q["type"] == "choice" and qid not in choice_crit:
-            choice_crit[qid] = list(q["criteria"].keys())
-        elif q["type"] == "score" and qid not in score_levels:
-            crit = q["criteria"]
+        if "question" in e:
+            qt, crit = e["question"]["type"], e["question"].get("criteria")
+        else:
+            qt, crit = e["qtype"], e.get("symbol_keys") or []
+        if qt == "choice" and qid not in choice_crit:
+            choice_crit[qid] = list(crit.keys()) if isinstance(crit, dict) else list(crit)
+        elif qt == "score" and qid not in score_levels:
             vals = list(crit.values()) if isinstance(crit, dict) else list(crit)
+            if not vals:
+                # 数值 probs 键走 1-based 符号分支；档位标签须非数值以免误入标签分支
+                vals = ['level %d' % i for i in range(5)]
             score_levels[qid] = [norm(v) for v in vals]
-    noul_dis = {q[len("finding_"):] for q in choice_crit if q.startswith("finding_")}
     noul_dis = set()
     choice_dis = set()
     for line in open(input_path, encoding="utf-8"):
@@ -711,7 +715,7 @@ def main():
         noul_dir = argv[i + 1]
         del argv[i:i + 2]
     inp = argv[1] if len(argv) > 1 else str(
-        Path(__file__).resolve().parent.parent / "out_dataset_final/usable_test.jsonl")
+        Path(__file__).resolve().parent.parent / "data/iid/test.jsonl")
     print(json.dumps(compute(argv[0], inp, noul_dir), ensure_ascii=False, indent=1))
     return 0
 
@@ -728,12 +732,12 @@ CMP_COLS = [("noul", ["acc", "mBrier", "mBSS", "mECE", "cal_Brier", "cal_BSS",
 def cmp_main(argv):
     """python3 analysis/verdict_metrics.py --cmp <dir>[:标签] ... [--input <jsonl>]
 
-    同一份输入表、同一套口径，把几个 run 的校准块并排打出来（RL 臂 vs 它的基座 vs
-    racd1）。`n_cal` 是进了校准块的行数 —— 各臂分母必须一样，不一样就别比。
+    同一份输入表、同一套口径，把几个 run 的校准块并排打出来。
+    `n_cal` 是进了校准块的行数 —— 各 run 分母必须一样，不一样就别比。
     """
     i = argv.index("--cmp")
     toks = argv[i + 1:]
-    inp = str(Path(__file__).resolve().parent.parent / "out_dataset_final/usable_test.jsonl")
+    inp = str(Path(__file__).resolve().parent.parent / "data/iid/test.jsonl")
     if "--input" in toks:
         j = toks.index("--input")
         inp = toks[j + 1]
@@ -754,7 +758,7 @@ def cmp_main(argv):
     if len(set(ops.values())) > 1:
         print('⚠ 这张表混了选项轮转口径（π0 = 未轮转 / πN = 按 sha256(N, qid) 轮转）：'
               '只有**同一个 ckpt** 的不同 π 之间可比（置换不变性闸门）；'
-              'πN≠0 的行不许与已报数的 π0 臂比大小。', flush=True)
+              'πN≠0 的行不许与已报数的 π0 run 比大小。', flush=True)
     res = [(lb, compute(d, inp)) for lb, d in runs]
     for kind, cols in CMP_COLS:
         print(f'\n===== {kind} =====')

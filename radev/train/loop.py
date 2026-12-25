@@ -42,11 +42,11 @@ from .radar_encoder import N_ORGANS
 from .visual_frontend import DEFAULT_ROOT as DEFAULT_VISUAL_ROOT
 
 
-DEFAULT_ORGAN_MAP = os.path.join(config.ROOT, 'out_inventory', 'organ_crop_map.tsv')
+DEFAULT_ORGAN_MAP = os.path.join(config.ROOT, 'organ_map.tsv')
 
 
 def _load_organ_map(path, *, need=True):
-    """`organ_crop_map.tsv` -> ({题名: [器官名]}, sha256, 行数)。空组 = `[]`（要进 dict）。
+    """`organ_map.tsv` -> ({题名: [器官名]}, sha256, 行数)。空组 = `[]`（要进 dict）。
 
     `need=False`（off 臂）：文件不在返回 (None, None, 0)，不拦路 —— off 臂从不查表。
     表内器官名必须 ∈ `radar_encoder.ORGANS`：名字在别处的表会静默错位（查不到的行
@@ -55,8 +55,8 @@ def _load_organ_map(path, *, need=True):
     from .radar_encoder import ORGANS
     if not os.path.isfile(path):
         if need:
-            raise SystemExit(f'缺器官表 {path} —— 先生成它：`<jjt_mllm>/bin/python '
-                             'analysis/organ_crop_map.py`（幂等可重跑），再经 --organ-map 指定')
+            raise SystemExit(f'缺器官表 {path} —— 发布版自带 organ_map.tsv（仓库根），'
+                             '经 --organ-map 指定')
         return None, None, 0
     q2o = {}
     with open(path, encoding='utf-8') as f:
@@ -71,7 +71,7 @@ def _load_organ_map(path, *, need=True):
             bad = [o for o in orgs if o not in ORGANS]
             if bad:
                 raise SystemExit(f'{path}:{ln} 未知器官 {bad}（对照 radar_encoder.ORGANS）—— '
-                                 '改 analysis/organ_crop_map.py 的表重跑，别手改本表')
+                                 '核对仓库根 organ_map.tsv，别手改本表')
             if q in q2o:
                 raise SystemExit(f'{path}:{ln} 题名 {q} 重复')
             q2o[q] = orgs
@@ -568,7 +568,7 @@ def _check_dpo(args, ds):
 
 
 def _check_evgrpo(args, ds):
-    """`--loss evgrpo`（armEV 证据获取 RL）的接线核对，全部开训前拦。
+    """`--loss evgrpo`（证据获取 RL）的接线核对，全部开训前拦。
 
     与 grpo 的范式差：动作是**证据子集**不是答案候选，所以前提落在证据臂 + 获取头 +
     在场性掩码杠杆上，而不是多视图反事实。这些错都不在前向报错，只会让跑完的曲线
@@ -582,7 +582,7 @@ def _check_evgrpo(args, ds):
                          '可训的动作策略，pg 零梯度')
     if not getattr(args, 'organ_evidence', False):
         raise SystemExit('--loss evgrpo 要 --organ-evidence：获取动作掩的是证据槽')
-    _check_slot_ablation(ds, 'armEV 的获取掩码')
+    _check_slot_ablation(ds, 'evgrpo 的获取掩码')
     if ds.feats_mode not in ('cache', 'live'):
         raise SystemExit(f'--loss evgrpo 要 --feats cache|live（收到 {ds.feats_mode}）—— '
                          '获取掩码靠把未取槽的 has_feat 翻 False 造；zeros/none 下 '
@@ -704,7 +704,7 @@ def _dpo_extra(rd):
 
 
 def _evgrpo_info(args, samp_info, bind_info):
-    """run_info.json 的 `evgrpo` 块：armEV 的每个 RL 旋钮都记下来（获取动作空间、奖励
+    """run_info.json 的 `evgrpo` 块：evgrpo 的每个 RL 旋钮都记下来（获取动作空间、奖励
     三项权重、答案监督与 KL 锚），事后对不上账时能一眼看出是哪一项不同。
 
     与 grpo 块的范式差：动作是证据子集（输入侧），不是答案候选；奖励 = correctness −
@@ -712,7 +712,7 @@ def _evgrpo_info(args, samp_info, bind_info):
     """
     from .losses import GRPO_ADV_EPS
     return {
-        'stage': 2, 'arm': 'armEV evidence-acquisition GRPO + Brier calibration',
+        'stage': 2, 'arm': 'evgrpo evidence-acquisition GRPO + Brier calibration',
         'action': 'bernoulli organ-evidence subset (present organs + whole slot)',
         'n_samples': int(args.ev_samples),
         'lam_cost': float(args.ev_lam_cost), 'beta_cal': float(args.ev_beta_cal),
@@ -2855,7 +2855,7 @@ def _add_common(p, *, rules_required=True):
                         '--organ-route-visual 互斥（同一门控只能有一种权重参数化）。'
                         '对照臂 = 同参数 --organ-route（标量版）或不 --organ-route')
     p.add_argument('--organ-acquire', action='store_true',
-                   help='armEV 证据获取策略头（OrganAcquire）：每器官一个 Bernoulli logit '
+                   help='evgrpo 证据获取策略头（OrganAcquire）：每器官一个 Bernoulli logit '
                         '+ 整图槽，bias/proj/route_w/whole_bias 零初始化 ⇒ σ=0.5 中性探索。'
                         '动作 = 取哪些**在场**器官证据 + 整图（acquirable，代价 1 单位）；'
                         '未取槽 has_feat=False + organ_box=-1（证据退回 missing）。要配 '
@@ -2930,7 +2930,7 @@ def _add_common(p, *, rules_required=True):
                         'rollout、组内归一化优势，校准项走**奖励整形**不走可导 hinge，'
                         '见 --grpo-*）；dpo = 跨视图先验感知硬负例 DPO（不采样：chosen=gold、'
                         'rejected=blind 视图的先验答案，都在 full 视图下取参考 log-ratio，'
-                        '见 --dpo-*）；evgrpo = armEV 证据获取 RL（动作 = 取哪些器官证据子集，'
+                        '见 --dpo-*）；evgrpo = evgrpo 证据获取 RL（动作 = 取哪些器官证据子集，'
                         '输入侧 rollout 保住 SFT 答案塌方后的多样性；奖励 = correctness − '
                         'λ_cost·|S| − β_cal·Brier，答案头 λ_task·combined 微调 + β_kl 弱锚，'
                         '见 --ev-*）。换损失 = 换一条臂，对照必须同 rules/split/步数')
@@ -2947,7 +2947,7 @@ def _add_common(p, *, rules_required=True):
                    help='裁剪臂切片缓存的请求层数 Mreq=max(--slices, 本值)；缓存的是**全幅**整卷'
                         '切片，裁剪在使用时做 —— 换 margin/换 --slices 都不重刷切片缓存')
     p.add_argument('--organ-map', default=DEFAULT_ORGAN_MAP,
-                   help='题名 -> 绑定器官静态表（analysis/organ_crop_map.py 生成）；'
+                   help='题名 -> 绑定器官静态表（发布版自带 organ_map.tsv）；'
                         'eval 按 run_info 记的 sha256 核对复原，命令行不许偷换绑定表')
     p.add_argument('--cache-root', default=None)
     p.add_argument('--cache-sha12', default=None)
@@ -3233,7 +3233,7 @@ def main(rest):
                         '答案头与获取头一起微调；设 0 = 纯获取 PG（答案头只靠 KL 锚）。'
                         '默认 1.0')
     pt.add_argument('--ev-ref', default=None, metavar='CKPT',
-                   help='armEV KL 锚的参考策略权重（典型 = SFT 段 ckpt_last.pt）。锚必须是'
+                   help='evgrpo KL 锚的参考策略权重（典型 = SFT 段 ckpt_last.pt）。锚必须是'
                         'SFT 起点：续跑时用 --init-from 会被 RL 进度覆盖，KL 就退化成「别'
                         '离开 500 步前的自己」，那不是锚')
     pt.set_defaults(fn=cmd_train)
